@@ -42,7 +42,10 @@ powershell -ExecutionPolicy Bypass -File tools\sync_gemini_snapshot.ps1
 # 2) 仅导出相对基线的增量 .patch（纯文本，Gemini Web 可直接读取）
 git diff main...HEAD > "/g/我的云端硬盘/ai-sync/harp-llm/patches/branch_$(git rev-parse --short HEAD).patch"
 
-# 3) 合入 Gemini 放在 patches/ 里的 .patch（先切分支、先校验再打补丁）
+# 3) 一键验冲突、打补丁、跑测试并提交（自动从 patches/ 取最新 .patch）
+powershell -ExecutionPolicy Bypass -File tools\apply_gemini_patch.ps1 -MergeToMain
+
+# 或手动逐步合入 Gemini 放在 patches/ 里的 .patch：
 git checkout -b gemini/fixes
 git apply --check "/g/我的云端硬盘/ai-sync/harp-llm/patches/<name>.patch"
 git apply "/g/我的云端硬盘/ai-sync/harp-llm/patches/<name>.patch"
