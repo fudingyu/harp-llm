@@ -82,7 +82,8 @@ def main(argv=None):
     records = base + new_recs
     train = [r for r in records if r["split_role"] == "train"]
     t1 = [r for r in train if r["family"] == "T1"]
-    print(f"[train] {len(base) - 491} + {len(new_recs)} = {len(train)}")
+    n_base_train = sum(1 for r in base if r["split_role"] == "train")
+    print(f"[train] {n_base_train} + {len(new_recs)} = {len(train)}")
     print("[T1 path hist]", dict(sorted(Counter(
         len(r["answer"]["actions"]) for r in t1).items())))
 
@@ -112,8 +113,8 @@ def main(argv=None):
                     "但不加绕行(原始 train_long_t1 桶)。用于隔离长度混杂。"),
         "note": "与 data/pilot_v8d 唯一的差异 = 绕行步数",
     }
-    json.dump(manifest, open(os.path.join(args.out, "manifest.json"), "w",
-                             encoding="utf-8"), ensure_ascii=False, indent=2)
+    with open(os.path.join(args.out, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
     print(f"[done] {args.out} md5={out_md5}")
 
 

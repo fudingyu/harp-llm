@@ -127,7 +127,12 @@ def state_text(rec, path, summary_every=0, rel=False, chunk=0, view="nl"):
     chunk>0:每 chunk 步插入一行 `[重规划]`(实验 9)。该行**只写当前位置**,
     不含 BFS 距离/剩余步数,因此不是 oracle 辅助。训练与推理共用本函数 ⇒ 格式一致。"""
     from .o1_cot import STEPS_MARK
-    head = rec["views"].get(view) or rec["views"]["nl"]
+    if view and view != "nl":
+        if view not in rec["views"]:
+            raise KeyError(f"view={view!r} missing in sample {rec.get('sample_id')!r}")
+        head = rec["views"][view]
+    else:
+        head = rec["views"]["nl"]
     head = head + STEPS_MARK
     if not path:
         return head
@@ -173,10 +178,16 @@ def load_model(root, seed, cond, device, r=None, alpha=None):
     ckpt = os.path.join(root, f"seed{seed}", cond, f"{cond}_lora.pt")
     sd = torch.load(ckpt, map_location="cpu")
     msd = dict(m.named_parameters())
+    hit, miss = 0, []
     with torch.no_grad():
         for k, v in sd.items():
             if k in msd:
                 msd[k].copy_(v.to(msd[k].dtype))
+                hit += 1
+            else:
+                miss.append(k)
+    if hit != len(sd):
+        raise RuntimeError(f"[load_model] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
     return m.to(device)
 
 
@@ -186,12 +197,17 @@ def load_tok():
     return AutoTokenizer.from_pretrained(HF_DIR)
 
 
-@__import__("torch").no_grad()
 def encode(model, tok, texts, device, batch=8):
     import torch
     old = tok.padding_side
     tok.padding_side = "right"
     outs = []
+    with torch.no_grad():
+        return _encode_inner(model, tok, texts, device, batch, old, outs)
+
+
+def _encode_inner(model, tok, texts, device, batch, old, outs):
+    import torch
     try:
         for i in range(0, len(texts), batch):
             enc = tok(texts[i:i + batch], padding=True, return_tensors="pt")

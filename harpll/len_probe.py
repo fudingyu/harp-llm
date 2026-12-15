@@ -56,14 +56,15 @@ def probe(model, tok, aid, pool, device, truncate=0):
         active = batch
         if not batch:
             break
-        texts, tlens = [], []
+        texts, tlens, orig_tlens = [], [], []
         for i in batch:
             txt = state_text(pool[i], paths[i]) + f"第{len(paths[i]) + 1}步: "
             ids = tok(txt)["input_ids"]
-            tlens.append(len(ids))
+            orig_tlens.append(len(ids))
             if truncate > 0 and len(ids) > truncate:
                 ids = ids[-truncate:]
-                txt = tok.decode(ids)
+                txt = tok.decode(ids, skip_special_tokens=False)
+            tlens.append(len(ids))
             texts.append(txt)
         with torch.no_grad():
             lg = batch_logits(model, tok, texts, device)
@@ -80,6 +81,7 @@ def probe(model, tok, aid, pool, device, truncate=0):
             rows.append({"sid": pool[i]["sample_id"],
                          "step": len(paths[i]) + 1,
                          "tok_len": tlens[b],
+                         "orig_tok_len": orig_tlens[b],
                          "ok": int(top in keep),
                          "n_keep": len(keep),
                          "topt": topts[i]})

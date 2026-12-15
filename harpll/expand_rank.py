@@ -35,14 +35,17 @@ def expand(sd, r_out, r_src, gen):
             b = sd[kb]
             assert b.shape[1] == r_src, (k, b.shape)
             extra = r_out - r_src
-            a_new = torch.randn(extra, v.shape[1], generator=gen) * 0.01
-            b_new = torch.zeros(b.shape[0], extra)
+            a_new = (torch.randn(extra, v.shape[1], generator=gen) * 0.01).to(v.dtype)
+            b_new = torch.zeros(b.shape[0], extra, dtype=b.dtype)
             out[k] = torch.cat([v, a_new], 0).contiguous()
             out[kb] = torch.cat([b, b_new], 1).contiguous()
             n_pairs += 1
         elif k in out:
             continue  # 已由 .A 分支成对写出
-        elif not k.endswith(".B"):
+        elif k.endswith(".B"):
+            if (k[:-2] + ".A") not in sd:
+                raise KeyError(f"孤立的 LoRA B 权重(缺少配对 .A): {k}")
+        else:
             out[k] = v
     return out, n_pairs
 

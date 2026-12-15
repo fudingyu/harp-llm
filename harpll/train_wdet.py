@@ -35,7 +35,6 @@ import torch
 from .o1_gate2 import inject_lora, HF_DIR, lora_rank, lora_alpha
 from .o1_cot import STEPS_MARK, ANS_MARK, VIEWS, cot_lines
 from .t1_value import load_tok, T1Env
-from .t1_path import canonical_path
 from .geo import keep_actions
 from . import pilot as cpu_pilot
 
@@ -74,8 +73,8 @@ def build_rows_weighted(data_dir, tok, split_role, seed=0, w=5.0, ctx=2048):
     不能用"tok(text[:char_pos]) 的长度"去数 —— 子串重 tokenize 与全文 tokenize
     在 BPE 边界上不保证一致(尤其动作字母前有空格时会被并进同一个 token)。
     """
-    recs = [json.loads(l) for l in
-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     pool = [r for r in recs if r["split_role"] == split_role]
     rng = random.Random(seed)
     rows, n_weighted_steps, n_offset_miss = [], 0, 0

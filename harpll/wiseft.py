@@ -45,8 +45,8 @@ def main():
             if k.endswith(".A"):
                 new[k] = torch.cat([v, early[k]], dim=0)
             elif k.endswith(".B"):
-                # 烘焙 2.0: 装载端 rank=2r 时 scale=1.0，还原原 scale=2.0
-                new[k] = 2.0 * torch.cat(
+                # 装载端 o1_gate2.lora_alpha() 默认 2*r (scale=2.0), 不可再乘 2.0 造成双倍放大
+                new[k] = torch.cat(
                     [(1.0 - args.alpha) * v, args.alpha * early[k]], dim=1)
             else:
                 new[k] = v

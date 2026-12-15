@@ -1569,3 +1569,14 @@
 - [in_progress] **E20 已于 14:26:00 在新实例 24HZXrIa(容器 9a811f1c01d5)启动** — 用户克隆并开机;数据齐全(mix 5159、三套 eval、18ce 权重)。
   `_push_e20.sh` 上传+自检 PASS(1266/1266 等);`nohup bash _run_e20.sh > e20.log` 起跑;
   `[E20:reg] hdim=1024 reg_head=4100 参数 lam=.5 gamma=2 lam_d=.2`;看守每 240s(exec_d3245e00…)。
+- [completed] **Gemini 4 Neon 修复包已合入 + Hydrogen 复核要点落实(2026-12-15 16:2x)** — 报告 `GeminiFeedback/harp_llm_fix_report.md`(34 files, 78 处, +437/−299;25 项单测)。
+  - **先堵 E20 的 q_f 漏洞**:`_e11_loop_eval.py` 的 `gold_states` off-by-one(存 `(a, s_pre)` 而 `state_text` 要 `(a, s_post)`;
+    本地实测原版把第 1 行写成 `走后位置=(0,0)` 应为 `(1,0)`)。已把 bundle 修复版上传 VPS(16:17 时 E20 的 q_f 步未到,md5 ec6fab…)。
+    **影响记录:E11 / E11-v2 的 q_f 读数(含 91.1% vs 87.4%)是在错位前缀下测的**——K3 vs K1 同前缀对比方向结论不变,绝对值不可靠;待 E20 完后可用修复版重跑 E11-v2 qf。
+  - `git apply all_fixes.patch` 干净应用(0 冲突);E20 的 `_e12_rollout.py` 修改完好(`--head-hidden`、mu/std 可选分支仍在)。
+  - 按 Hydrogen 建议:恢复 `o1_gate2.py` 的本地 `HF_DIR` 默认回退(env 优先 → `…\LLM\Qwen3.5-0.8B-hf`);
+    `tests/test_invariants.py:320` 改为 `_, gs = mod.gold_states(rec)`;
+    `python -m unittest discover -s tests -p test_invariants.py` → **25/25 OK**。
+  - 回归:E20 selftest PASS、`_e17_selftest_bands.py` PASS(三带 True / nl_grid2d),不需要导出 HARP_HF_DIR。
+  - t1_path 的 alt_story(W×H 修正)/math 渲染保留;仅旧冻结 ood_style 的 alt_story/math 无法逐字重渲染(当前无实验依赖)。
+  - 未做:未推 git commit(等 E20 收尾);VPS 上未整体打补丁(只换了 `_e11_loop_eval.py`);E11-v2 qf 重测待 E20 完成后。

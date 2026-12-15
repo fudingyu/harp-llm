@@ -154,11 +154,15 @@ def build_rows(data_dir, tok, split_role, fmt="cot", seed=0, manifest=None,
         dagger = bool(fmt == "cot" and r.get("dagger_prefix"))
         assert not (rel and dagger), "rel 格式暂不支持 dagger_prefix 记录"
         if view is not None:
-            # 该样本没有这个视角时**回退到 nl**,而不是跳过。
-            # 理由(2026-12-03):S3 的 nl_frontier 只对 T1 生成;若直接 `continue`,
-            # T2/T4 的 1668 行会被丢掉,A 臂训练量只剩 1500 行(v8 是 3168),
-            # 与对照臂不可比。回退到 nl 保证两臂数据量一致。
-            v = view if view in r["views"] else "nl"
+            # 对 T1 显式指定视角时禁止静默回退到 nl; T2/T4 等非 T1 题族若无该视角可回退 nl 保持训练量一致
+            if view in r["views"]:
+                v = view
+            elif r.get("family") == "T1":
+                raise KeyError(
+                    f"T1 样本 {r.get('sample_id')!r} 缺少显式指定的视角 {view!r}"
+                )
+            else:
+                v = "nl"
         else:
             v = "nl" if dagger else rng.choice(VIEWS)
         head = r["views"][v]

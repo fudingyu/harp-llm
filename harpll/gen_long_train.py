@@ -76,10 +76,11 @@ def main():
                     help="sample_id 前缀,便于区分训练集与评测集")
     args = ap.parse_args()
 
+    buckets = {k: dict(v) for k, v in BIG_BUCKETS.items()}
     if args.hi >= 51:
         # 51-65 步需要更大网格:原 16-24 网格的曼哈顿上界约 46,物理上到不了。
         # 换成 24-30 网格(与 ood_len4 外推目标一致)。
-        BIG_BUCKETS.update({
+        buckets.update({
             "T1-corridor-01": {"grid": [24, 30], "goal_man": [20, 40],
                                "detour": [2, 20], "n_obs": [30, 60], "kmax": 9},
             "T1-rooms-01": {"grid": [22, 30], "goal_man": [20, 40],
@@ -91,17 +92,17 @@ def main():
     if args.detour_min > 0:
         # 高绕行模式(2026-12-04):rooms 在 16-22 网格上 detour>=8 且 36-50 步
         # 只有 1.6% 命中率,几乎造不出来。换 20-26 网格 -> 46%。
-        BIG_BUCKETS.update({
-            "T1-rooms-01": {"grid": [17, 22], "goal_man": [20, 45],
+        buckets.update({
+            "T1-rooms-01": {"grid": [20, 26], "goal_man": [20, 45],
                             "detour": [6, 20], "n_obs": [20, 45], "kmax": 6},
-            "T1-corridor-01": {"grid": [17, 22], "goal_man": [20, 45],
+            "T1-corridor-01": {"grid": [20, 26], "goal_man": [20, 45],
                                "detour": [6, 20], "n_obs": [24, 55], "kmax": 7},
         })
         # 只造 rooms/corridor(高绕行的两个模板;gate 的 detour 本来就小)
         tids = ["T1-rooms-01", "T1-corridor-01"]
         print("[genlong] 高绕行模式:20-26 网格, rooms+corridor", flush=True)
     else:
-        tids = list(BIG_BUCKETS)
+        tids = list(buckets)
 
     if args.big_short:
         # 大网格(16-24)上曼哈顿距离本身就 ≥12,设 5 会让生成器空转。
@@ -114,12 +115,11 @@ def main():
 
     recs = []
     tries = 0
-    per = args.n // len(tids) + 1
     while len(recs) < args.n and tries < 600000:
         tries += 1
         tid = tids[len(recs) % len(tids)]
         try:
-            out = t1_path.gen(tid, rng, BIG_BUCKETS[tid])
+            out = t1_path.gen(tid, rng, buckets[tid])
         except Exception:
             continue
         L = out["complexity"]["path_len"]
@@ -162,13 +162,14 @@ def main():
         for r in recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    lens = sorted(r["complexity"]["path_len"] for r in recs)
-    hs = sorted(r["params"]["h"] for r in recs)
     print(f"[genlong] wrote {len(recs)} -> {args.out}", flush=True)
-    print(f"[genlong] path_len min={lens[0]} med={lens[len(lens)//2]} "
-          f"max={lens[-1]}", flush=True)
-    print(f"[genlong] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
-          flush=True)
+    if recs:
+        lens = sorted(r["complexity"]["path_len"] for r in recs)
+        hs = sorted(r["params"]["h"] for r in recs)
+        print(f"[genlong] path_len min={lens[0]} med={lens[len(lens)//2]} "
+              f"max={lens[-1]}", flush=True)
+        print(f"[genlong] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
+              flush=True)
 
 
 if __name__ == "__main__":

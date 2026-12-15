@@ -117,7 +117,6 @@ def decide_s(p, tv, rule, legal, beta=1.0, conf=0.9):
             return best, best != base, None
         return base, False, None
     raise SystemExit(f"未知规则 {rule}")
-    return (cand[0], cand[0] != base, r) if fire else (base, False, r)
 
 
 def stats(rows):
@@ -277,17 +276,19 @@ def main():
         if name not in want:
             continue
         ddir = args.data_dir or ddir
-        recs = [json.loads(l) for l in open(os.path.join(ddir, "samples.jsonl"), encoding="utf-8")]
+        with open(os.path.join(ddir, "samples.jsonl"), encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f]
         pool = [r for r in recs if r.get("split_role") == split and r.get("family") == "T1"][:args.limit]
         # 防 view 透传丢失(2026-12-15 实际踩到:签名接了 view 但内部漏传,训练用 2D 而评测读 1D)
         if args.view and args.view != "nl" and pool:
-            want_head = pool[0]["views"].get(args.view)
+            miss = [r.get("sample_id") for r in pool if args.view not in (r.get("views") or {})]
+            if miss:
+                raise RuntimeError(f"--view {args.view} missing in {len(miss)}/{len(pool)} samples (first: {miss[0]})")
+            want_head = pool[0]["views"][args.view]
             got = state_text(pool[0], [], view=args.view).split("步骤：")[0].rstrip("\n")
-            if want_head is None:
-                raise RuntimeError(f"--view {args.view} not present in this corpus (would silently fall back to nl)")
             if got != want_head:
                 raise RuntimeError("view not effective: head mismatch (check state_text plumbing)")
-            print(f"[e12:{args.tag}] view={args.view} OK", flush=True)
+            print(f"[e12:{args.tag}] view={args.view} OK ({len(pool)} samples verified)", flush=True)
         free, rows = [], []
         n_ov = 0
         for r in pool:
@@ -333,11 +334,14 @@ def main():
         k = sum(x[2] for x in free)
         st = stats(rows)
         out = {"tag": args.tag, "band": name, "rule": args.rule,
+               "root": args.root, "seed": args.seed, "cond": args.cond,
+               "view": args.view, "data_dir": ddir,
                "tau": args.tau, "gap": args.gap, "beta": args.beta,
                "override_gate": bool(args.override_gate),
                "free": free, "rows": rows, "n_override": n_ov, "stats": st}
         fp = os.path.join(args.out_dir, f"e12_{args.tag}_{name}.json")
-        json.dump(out, open(fp, "w", encoding="utf-8"), ensure_ascii=False)
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
         print(f"[e12:{args.tag}:{name}] 解题 {k}/{len(free)}={k/max(len(free),1):.3f}  "
               f"覆盖 {n_ov} 次  a={st['a']:.3f} b={st['b']:.3f} 错误段均长={st['run_mean']:.2f} "
               f"-> {fp}", flush=True)

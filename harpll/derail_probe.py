@@ -41,18 +41,16 @@ def _geo(env, s, act, keep):
     # 落点相邻障碍数
     adj_obs = sum(1 for a2 in ACTIONS
                   if (nr + DMAP[a2][0], nc + DMAP[a2][1]) in env.obs)
-    # 是否门相关状态
+    # 是否门相关状态(使用 env.step(s, act) 正确更新落点后的开关状态)
     gate = int(bool(env.gate))
-    on_switch = int(bool(env.gate) and (r, c) == env.sw)
-    # 该步是"转弯"还是"直行":看落点之后保距方向与本次方向是否一致
-    turn = None
-    try:
-        nxt = [a2 for a2 in env.legal((nr, nc, hs or on_switch))
-               if (lambda d2: d2 is not None and d2 == env.bfs((nr, nc, hs)) - 1)
-               (env.bfs(env.step((nr, nc, hs or on_switch), a2)))]
-        turn = int(bool(nxt) and act not in nxt)
-    except Exception:
+    s2 = env.step(s, act)
+    # 该步是"转弯"还是"直行":看落点 s2 之后保距方向与本次方向是否一致
+    d_s2 = env.bfs(s2)
+    if d_s2 is None:
         turn = None
+    else:
+        nxt = [a2 for a2 in env.legal(s2) if env.bfs(env.step(s2, a2)) == d_s2 - 1]
+        turn = int(bool(nxt) and act not in nxt)
     return {"free": free, "edge": edge, "adj_obs": adj_obs,
             "gate": gate, "turn": turn}
 
@@ -212,9 +210,6 @@ def _onpath_stats(per, rows):
 
     # --- 分步型 + 分冲突类型 ---
     for nk, tag in [(1, "forced"), (None, "choice")]:
-        def sel_ok(r, nk=nk):
-            return onpath(r) and ((r["n_keep"] == 1) if nk == 1
-                                  else (r["n_keep"] > 1))
         # on-path 步 + 该题脱轨步(若是这一类)
         def sel_all(r, nk=nk):
             if not (is_first_err(r) or onpath(r)):
@@ -236,14 +231,15 @@ def _onpath_stats(per, rows):
         "non", lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1
         and r.get("conflict") in ("detour", "plain"))
 
-    # --- 冲突步内:选错时有多少是"选了曼哈顿递减动作" ---
-    cerr = [r for r in rows if r["n_keep"] == 1 and not r["ok"]
+    # --- 冲突步内(仅限 on-path + 首次脱轨步):选错时有多少是"选了曼哈顿递减动作" ---
+    cerr = [r for r in rows if (is_first_err(r) or onpath(r))
+            and r["n_keep"] == 1 and not r["ok"]
             and r.get("conflict") in ("conflict", "conflict_multi")]
     out["conflict_err_total"] = len(cerr)
     out["conflict_err_chose_man_dec"] = sum(
         1 for r in cerr if r.get("wrong_is_man_dec"))
 
-    # --- p_keep 分布(冲突步 vs 非冲突步),供"覆盖 vs 回退"判别 ---
+    # --- p_keep 分布(仅限 on-path + 首次脱轨步),供"覆盖 vs 回退"判别 ---
     def pstats(sel):
         v = sorted(r["p_keep"] for r in rows if sel(r))
         if not v:
@@ -255,10 +251,10 @@ def _onpath_stats(per, rows):
                 "lt_0.10": sum(1 for x in v if x < 0.10),
                 "lt_0.30": sum(1 for x in v if x < 0.30)}
     out["p_keep_conflict_err"] = pstats(
-        lambda r: r["n_keep"] == 1 and not r["ok"]
+        lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1 and not r["ok"]
         and r.get("conflict") in ("conflict", "conflict_multi"))
     out["p_keep_conflict_ok"] = pstats(
-        lambda r: r["n_keep"] == 1 and r["ok"]
+        lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1 and r["ok"]
         and r.get("conflict") in ("conflict", "conflict_multi"))
     return out
 
@@ -335,8 +331,8 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    recs = [json.loads(l) for l in
-            open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     pool = [r for r in recs
             if r["split_role"] == args.split and r["family"] == "T1"]
     if args.limit:

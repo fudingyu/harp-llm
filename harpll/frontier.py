@@ -154,13 +154,22 @@ def frontier_text(rec, env=None, compact=True, max_layers=0):
     ds = sorted(layers)
     truncated = False
     if max_layers > 0 and max_layers < len(ds):
-        # **截断必须保住起点所在的层**(2026-12-04 修):
-        # 初版 `ds[:max_layers]` 从终点那侧切,留下第 0..7 层。
-        # 但深带 topt 中位 42 步,起点在第 42 层 ⇒ **起点完全不在表里**,
-        # 模型看到的全是脚下 34 步之外的格子。实测覆盖率:训练集 48%,深带 0%。
-        # 现改为:保留第 0 层(终点,给方向)+ 靠近起点的最后 max_layers-1 层
-        # (给脚下)。起点因此恒在表中。
-        ds = ds[:1] + ds[-(max_layers - 1):] if max_layers > 1 else ds[:1]
+        # **截断必须保住起点所在的层**: 锚定 d_start, 避免死胡同层更深时把起点层切掉
+        if max_layers == 1:
+            ds = ds[:1]
+        else:
+            d_start = best.get((s0[0], s0[1]), (None, None))[0]
+            if d_start is not None and d_start in ds:
+                idx_s = ds.index(d_start)
+                tail_n = max_layers - 1
+                lo_i = max(1, idx_s - tail_n + 1)
+                hi_i = lo_i + tail_n
+                if hi_i > len(ds):
+                    hi_i = len(ds)
+                    lo_i = max(1, hi_i - tail_n)
+                ds = ds[:1] + ds[lo_i:hi_i]
+            else:
+                ds = ds[:1] + ds[-(max_layers - 1):]
         truncated = True
     for d in ds:
         items = " ".join(f"({r},{c})" + ("*" if hs else "")

@@ -87,11 +87,17 @@ def main():
     sd = torch.load(os.path.join(args.init_root, f"seed{args.seed}", "F0",
                                  "F0_lora.pt"), map_location="cpu")
     msd = dict(m.named_parameters())
+    hit, miss = 0, []
     with torch.no_grad():
         for k, v in sd.items():
             if k in msd:
                 msd[k].copy_(v.to(msd[k].dtype))
-    print(f"[align] {args.init_root} 装载 {len(sd)}", flush=True)
+                hit += 1
+            else:
+                miss.append(k)
+    if hit != len(sd):
+        raise RuntimeError(f"[align] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
+    print(f"[align] {args.init_root} 装载 {hit}/{len(sd)}", flush=True)
     m.to(device).eval()
     tok = load_tok()
     aid = _a_ids(tok)
@@ -135,48 +141,59 @@ def main():
     head = getattr(m, "lm_head", None) or m.model.embed_tokens
     t0, log = time.time(), []
     step = 0
-    n_steps = args.epochs * len(rows) // 8
-    rng.shuffle(rows)
+    accum = 8
+    n_steps = max(1, args.epochs * ((len(rows) + accum - 1) // accum))
     for ep in range(args.epochs):
-        for i in range(0, len(rows), 8):
-            use_std = args.mix > 0 and rng.random() < args.mix
+        rng.shuffle(rows)
+        opt.zero_grad()
+        acc = 0
+        acc_loss = 0.0
+        for idx_r, row_item in enumerate(rows):
+            use_std = args.mix > 0 and std_rows and rng.random() < args.mix
             if use_std:
                 seq, ncpl, _, _ = std_rows[rng.randrange(len(std_rows))]
             else:
-                seq, ncpl, _, _ = rows[(i + rng.randrange(8)) % len(rows)]
+                seq, ncpl, _, _ = row_item
             if len(seq) < 4:
                 continue
             ids = torch.tensor([seq], device=device)
             h = m.model(input_ids=ids).last_hidden_state
-            pos = torch.arange(len(seq) - ncpl - 1, len(seq) - 1,
-                               device=device)
+            start_pos = max(0, len(seq) - ncpl - 1)
+            pos = torch.arange(start_pos, len(seq) - 1, device=device)
+            if len(pos) == 0:
+                continue
             sel = head(h[0, pos]).float()
             loss = torch.nn.functional.cross_entropy(sel, ids[0, pos + 1])
-            loss.backward()
-            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
-            lr = args.lr * min(1.0, (step + 1) / 20)
-            for gp in opt.param_groups:
-                gp["lr"] = lr
-            opt.step()
-            opt.zero_grad()
             if not math.isfinite(float(loss)):
                 raise RuntimeError(f"NaN@{step}")
-            step += 1
-            if step % 20 == 0:
-                print(f"[align] step{step}/{n_steps} loss="
-                      f"{float(loss):.4f} ({time.time() - t0:.0f}s)",
-                      flush=True)
-                log.append({"step": step, "loss": round(float(loss), 4)})
+            (loss / accum).backward()
+            acc_loss += float(loss.detach())
+            acc += 1
+            if acc >= accum or idx_r == len(rows) - 1:
+                gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+                lr = args.lr * min(1.0, (step + 1) / 20)
+                for gp in opt.param_groups:
+                    gp["lr"] = lr
+                opt.step()
+                opt.zero_grad()
+                mean_l = acc_loss / max(acc, 1)
+                step += 1
+                acc = 0
+                acc_loss = 0.0
+                if step % 20 == 0:
+                    print(f"[align] step{step}/{n_steps} loss="
+                          f"{mean_l:.4f} ({time.time() - t0:.0f}s)",
+                          flush=True)
+                    log.append({"step": step, "loss": round(mean_l, 4)})
 
     out_dir = os.path.join(args.out_root, f"seed{args.seed}", "F0")
     os.makedirs(out_dir, exist_ok=True)
     keep = {k: v.detach().cpu() for k, v in m.named_parameters()
             if v.requires_grad}
     torch.save(keep, os.path.join(out_dir, "F0_lora.pt"))
-    json.dump({"args": vars(args), "n_data": n_ok, "steps": step,
-               "log": log[-30:]},
-              open(os.path.join(out_dir, "train_log.json"), "w",
-                   encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
+        json.dump({"args": vars(args), "n_data": n_ok, "steps": step,
+                   "log": log[-30:]}, f, ensure_ascii=False, indent=1)
     print(f"[align] saved {out_dir}/F0_lora.pt ({step} steps)", flush=True)
 
 

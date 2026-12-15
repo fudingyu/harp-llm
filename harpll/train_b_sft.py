@@ -65,11 +65,16 @@ def main():
         sd = torch.load(ck, map_location="cpu")
         msd = dict(m.named_parameters())
         hit = 0
+        miss = []
         with torch.no_grad():
             for k, v in sd.items():
                 if k in msd:
                     msd[k].copy_(v.to(msd[k].dtype))
                     hit += 1
+                else:
+                    miss.append(k)
+        if hit != len(sd):
+            raise RuntimeError(f"[B] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
         print(f"[B] init {args.init_root} 装载 {hit}/{len(sd)}", flush=True)
 
     tok = load_tok()
@@ -94,48 +99,58 @@ def main():
     opt = torch.optim.AdamW(params, lr=args.lr)
     head = getattr(m, "lm_head", None) or m.model.embed_tokens
     t0, step = time.time(), 0
-    rng.shuffle(rows)
     n_batches = (len(rows) + args.micro - 1) // args.micro
     log = []
     for ep in range(args.epochs):
-        for bi in range(n_batches):
-            if args.mix > 0 and rng.random() < args.mix:
+        rng.shuffle(rows)
+        opt.zero_grad()
+        acc = 0
+        acc_loss = 0.0
+        for idx_r, row_item in enumerate(rows):
+            if args.mix > 0 and std and rng.random() < args.mix:
                 seq, ncpl, _, _ = std[rng.randrange(len(std))]
             else:
-                seq, ncpl, _, _ = rows[(bi * args.micro
-                                        + rng.randrange(args.micro)) % len(rows)]
+                seq, ncpl, _, _ = row_item
             if len(seq) < 4:
                 continue
             ids = torch.tensor([seq], device=args.device)
             h = m.model(input_ids=ids).last_hidden_state
-            pos = torch.arange(len(seq) - ncpl - 1, len(seq) - 1,
-                               device=args.device)
+            start_pos = max(0, len(seq) - ncpl - 1)
+            pos = torch.arange(start_pos, len(seq) - 1, device=args.device)
+            if len(pos) == 0:
+                continue
             sel = head(h[0, pos]).float()
             loss = torch.nn.functional.cross_entropy(sel, ids[0, pos + 1])
-            loss.backward()
-            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
-            lr = args.lr * min(1.0, (step + 1) / 20)
-            for gp in opt.param_groups:
-                gp["lr"] = lr
-            opt.step()
-            opt.zero_grad()
             if not math.isfinite(float(loss)):
                 raise RuntimeError(f"NaN@{step}")
-            step += 1
-            if step % 50 == 0:
-                print(f"[B] ep{ep+1} step{step}/{n_batches*args.epochs} "
-                      f"loss={float(loss):.4f} ({time.time()-t0:.0f}s)",
-                      flush=True)
-                log.append({"step": step, "loss": round(float(loss), 4)})
+            (loss / max(1, args.micro)).backward()
+            acc_loss += float(loss.detach())
+            acc += 1
+            if acc >= args.micro or idx_r == len(rows) - 1:
+                gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+                lr = args.lr * min(1.0, (step + 1) / 20)
+                for gp in opt.param_groups:
+                    gp["lr"] = lr
+                opt.step()
+                opt.zero_grad()
+                mean_l = acc_loss / max(acc, 1)
+                step += 1
+                acc = 0
+                acc_loss = 0.0
+                if step % 50 == 0:
+                    print(f"[B] ep{ep+1} step{step}/{n_batches*args.epochs} "
+                          f"loss={mean_l:.4f} ({time.time()-t0:.0f}s)",
+                          flush=True)
+                    log.append({"step": step, "loss": round(mean_l, 4)})
 
     out = os.path.join(args.out_root, f"seed{args.seed}", "F0")
     os.makedirs(out, exist_ok=True)
     keep = {k: v.detach().cpu() for k, v in m.named_parameters()
             if v.requires_grad}
     torch.save(keep, os.path.join(out, "F0_lora.pt"))
-    json.dump({"args": vars(args), "steps": step, "log": log[-40:]},
-              open(os.path.join(out, "train_log.json"), "w",
-                   encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(os.path.join(out, "train_log.json"), "w", encoding="utf-8") as f:
+        json.dump({"args": vars(args), "steps": step, "log": log[-40:]},
+                  f, ensure_ascii=False, indent=1)
     print(f"[B] saved {out}/F0_lora.pt ({step} steps)", flush=True)
 
 

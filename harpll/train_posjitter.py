@@ -43,8 +43,8 @@ def build_rows_jitter(data_dir, tok, split_role, seed=0, jitter=12,
     返回 [(text_head, lines, sample_id)],偏移在**每个 epoch**重新抽
     (见 renumber()),否则 12 个 epoch 看到同一个 off,增强效果大幅削弱。
     """
-    recs = [json.loads(l) for l in
-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     pool = [r for r in recs if r["split_role"] == split_role]
     rng = np.random.default_rng(seed)
     rows = []
@@ -62,7 +62,7 @@ def build_rows_jitter(data_dir, tok, split_role, seed=0, jitter=12,
     return rows
 
 
-def renumber(row, tok, off, mode="tail", k0=5):
+def renumber(row, tok, off, mode="tail", k0=5, ctx=2048):
     """把一个 row 按给定 off 重新编号,返回 (ids, n_cpl)。"""
     lines = row["lines"]
     out = []
@@ -76,6 +76,9 @@ def renumber(row, tok, off, mode="tail", k0=5):
             + ANS_MARK + row["ans"])
     ids = tok(text)["input_ids"] + [tok.eos_token_id]
     n_cpl = len(ids) - len(tok(row["head"])["input_ids"])
+    if ctx and len(ids) > ctx:
+        ids = ids[-ctx:]
+        n_cpl = min(n_cpl, len(ids) - 2)
     return ids, n_cpl
 
 
@@ -93,11 +96,16 @@ def _load_ckpt(m, root, seed, cond):
     sd = torch.load(ck, map_location="cpu")
     msd = dict(m.named_parameters())
     hit = 0
+    miss = []
     with torch.no_grad():
         for k, v in sd.items():
             if k in msd:
                 msd[k].copy_(v.to(msd[k].dtype))
                 hit += 1
+            else:
+                miss.append(k)
+    if hit != len(sd):
+        raise RuntimeError(f"[J] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
     print(f"[J] init {root} 装载 {hit}/{len(sd)}", flush=True)
 
 
@@ -113,9 +121,11 @@ def main():
     ap.add_argument("--jitter", type=int, default=12)
     ap.add_argument("--mode", choices=["all", "tail"], default="tail")
     ap.add_argument("--k0", type=int, default=5)
+    ap.add_argument("--ctx", type=int, default=2048)
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
 
+    torch.manual_seed(args.seed)
     tok = load_tok()
     rows = build_rows_jitter(args.data, tok, args.split, seed=args.seed,
                              jitter=args.jitter, mode=args.mode, k0=args.k0)
@@ -143,7 +153,7 @@ def main():
         offs = [rng.randint(0, args.jitter) for _ in range(len(rows))]
         for j, idx in enumerate(order):
             row = rows[idx]
-            ids_l, ncpl = renumber(row, tok, offs[j], args.mode, args.k0)
+            ids_l, ncpl = renumber(row, tok, offs[j], args.mode, args.k0, ctx=args.ctx)
             if len(ids_l) < 4:
                 continue
             seq = ids_l

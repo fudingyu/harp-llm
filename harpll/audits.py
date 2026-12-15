@@ -107,7 +107,8 @@ def run(samples: list, bases_by_id: dict | None = None) -> tuple[dict, bool]:
     if train_tpls & comp_tpls:
         a3_bad.append({"kind": "template_overlap", "tpls": sorted(train_tpls & comp_tpls)})
     train_hashes = {(s["family"], s["struct_id"]["param_hash"]) for s in train}
-    for other in ("iid_val", "iid_test", "ood_comp", "ood_len", "ood_domain",
+    for other in ("iid_val", "iid_test", "ood_comp", "ood_len",
+                  "ood_len2", "ood_len3", "ood_len4", "ood_domain",
                   "counterfactual"):
         # ood_style 豁免: 其设计即"同 param_hash 换风格"（规范 §5.2）,
         # 孪生配对由 A3b 单独把关
@@ -149,8 +150,9 @@ def run(samples: list, bases_by_id: dict | None = None) -> tuple[dict, bool]:
     gate("A4_near_dup_info", True, info)
 
     # A5 注册表原语约束
-    gate("A5_comp_primitives_trained", True,
-         {"violations": registry.check_a5()})
+    a5_viol = registry.check_a5()
+    gate("A5_comp_primitives_trained", not a5_viol,
+         {"violations": a5_viol})
 
     # A6 反事实单叶子
     a6_bad = []
