@@ -50,7 +50,8 @@ def main():
            "rel_format": args.rel_format, "rows": []}
     for split, data in SPECS:
         path = os.path.join(data, "samples.jsonl")
-        recs = [json.loads(l) for l in open(path, encoding="utf-8")]
+        with open(path, encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f]
         pool = [r for r in recs
                 if r["split_role"] == split and r["family"] == "T1"]
         r = eval_greedy(m, tok, aid, pool, args.device,
@@ -61,14 +62,16 @@ def main():
         r["split"] = split
         if args.passk > 0:
             r["passk"] = eval_passk(m, tok, aid, pool, args.device,
-                                    args.passk)
+                                    args.passk, view=args.view,
+                                    rel=args.rel_format, replan=args.chunk,
+                                    frontier_layers=args.frontier_layers)
             print(f"[t3eval] {split} pass@{args.passk}: {r['passk']}",
                   flush=True)
         out["rows"].append(r)
         print(f"[t3eval] {split}: {r}", flush=True)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    json.dump(out, open(args.out, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
     print(f"[t3eval] saved {args.out}", flush=True)
 
 

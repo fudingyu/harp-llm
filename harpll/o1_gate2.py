@@ -30,8 +30,7 @@ from . import pilot as cpu_pilot
 from . import curriculum as curr
 from .vk_pilot import VIEWS
 
-HF_DIR = os.environ.get("HARP_HF_DIR",
-                        r"C:\Users\fdy10\Downloads\LLM\Qwen3.5-0.8B-hf")
+HF_DIR = os.environ.get("HARP_HF_DIR") or r"C:\Users\fdy10\Downloads\LLM\Qwen3.5-0.8B-hf"
 R, ALPHA = 16, 32.0
 
 
@@ -107,15 +106,17 @@ def build_rows(data_dir, tok, split_role, views=None, prim=False, seed=0):
 def batch_rows(rows, tok, bs):
     """右 PAD 批。返回 ids/att/mask(答案区 CE 掩码,列=T-1 内)。"""
     T = max(len(r[0]) for r in rows)
-    pad = tok.eos_token_id
-    ids = torch.zeros(len(rows), T, dtype=torch.long)
+    pad = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+    ids = torch.full((len(rows), T), pad, dtype=torch.long)
     att = torch.zeros(len(rows), T, dtype=torch.long)
     m = torch.zeros(len(rows), T - 1)
     for i, (seq, n_ans, _, _) in enumerate(rows):
         L = len(seq)
         ids[i, :L] = torch.tensor(seq)
         att[i, :L] = 1
-        m[i, L - 1 - n_ans:L - 1] = 1.0
+        n_eff = max(0, min(n_ans, L - 1))
+        if n_eff > 0:
+            m[i, L - 1 - n_eff:L - 1] = 1.0
     return ids, att, m
 
 
@@ -132,6 +133,7 @@ def prim_tf_probe(model, tok, data_dir, seed, n_pool=60, bs=8, device="cpu"):
     for i0 in range(0, len(rows), bs):
         chunk = rows[i0:i0 + bs]
         ids, att, m = batch_rows(chunk, tok, bs)
+        ids, att, m = ids.to(device), att.to(device), m.to(device)
         out = model(input_ids=ids, attention_mask=att)
         lg = out.logits[:, :-1, :]
         tg = ids[:, 1:]
@@ -165,7 +167,7 @@ def greedy_eval(model, tok, data_dir, device="cpu", max_new=40):
     for r in ood:
         ids = tok(r["views"]["nl"] + ANS_MARK)["input_ids"]
         for _ in range(max_new):
-            out = model(input_ids=torch.tensor([ids]))
+            out = model(input_ids=torch.tensor([ids], device=device))
             nxt = int(out.logits[0, -1].argmax())
             if nxt == eos:
                 break

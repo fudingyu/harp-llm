@@ -80,6 +80,8 @@ def _make_record(src, source_id, prefix, state, gold_actions, gold_states,
         "source_topt": topt,
         "prefix_len": len(prefix),
         "state": [state[0], state[1], int(state[2])],
+        "orig_start": src["params"]["start"],
+        "orig_gate": src["params"].get("gate"),
         "rollout_ok": int(rollout_ok),
     }
     return rec
@@ -90,11 +92,11 @@ def generate(args):
     import torch
 
     torch.manual_seed(args.seed)
-    rng = random.Random(args.seed)
     recs = []
     for d in args.src.split(","):
         path = os.path.join(d, "samples.jsonl")
-        rows = [json.loads(l) for l in open(path, encoding="utf-8")]
+        with open(path, encoding="utf-8") as f:
+            rows = [json.loads(l) for l in f]
         pool = [r for r in rows if r["family"] == "T1"
                 and r["split_role"] == args.split
                 and not r["answer"].get("unreachable")]

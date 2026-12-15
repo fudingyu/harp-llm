@@ -73,24 +73,9 @@ def probe(model, tok, aid, pool, device):
         topt = env.bfs(s)
         if topt is None:
             continue
-        # gold 路径上的绕行步集合(按步序号)
-        pr = rec["params"]
-        acts, _ = canonical_path({"w": pr["w"], "h": pr["h"],
-                                  "start": pr["start"], "goal": pr["goal"],
-                                  "obstacles": sorted(pr["obstacles"]),
-                                  "gate": pr["gate"]})
-        gold_det = set()
-        if acts:
-            ss = env.init_state()
-            for i, a in enumerate(acts, 1):
-                keep = keep_actions(env, ss)
-                if len(keep) == 1 and \
-                        _man(env, env.step(ss, keep[0])) > _man(env, ss):
-                    gold_det.add(i)
-                ss = env.step(ss, a)
-
         path = []
         first_off = None
+        first_off_det = None
         for _t in range(topt + 8):
             if env.is_goal(s):
                 break
@@ -108,26 +93,27 @@ def probe(model, tok, aid, pool, device):
             keep = keep_actions(env, s)
             ok = int(top in keep)
             in_gold = on_gold(env, s, topt, step - 1)
-            if not in_gold and first_off is None:
-                first_off = step - 1        # 在第 step-1 步之后偏离
+            is_det = int(len(keep) == 1 and _man(env, env.step(s, keep[0])) > _man(env, s))
 
             rows.append({
                 "sid": rec["sample_id"], "step": step,
                 "on_gold": int(in_gold),
                 "n_keep": len(keep), "ok": ok,
-                "is_detour": int(step in gold_det),
+                "is_detour": is_det,
                 "p_top": round(pv[top], 4),
             })
             s = env.step(s, top)
             path.append((top, s))
+            if first_off is None and not on_gold(env, s, topt, step):
+                first_off = step
+                first_off_det = is_det
 
         per.append({
             "sid": rec["sample_id"], "topt": topt,
             "n_steps": len(path),
             "success": int(env.is_goal(s) and len(path) == topt),
             "first_off_step": first_off,
-            "first_off_is_detour": (int(first_off in gold_det)
-                                    if first_off is not None else None),
+            "first_off_is_detour": first_off_det,
         })
     return rows, per
 
@@ -175,8 +161,8 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    recs = [json.loads(l) for l in
-            open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     pool = [r for r in recs
             if r["split_role"] == args.split and r["family"] == "T1"]
     if args.limit:

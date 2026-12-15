@@ -41,14 +41,8 @@ from .train_t3_grpo import batch_logits, idx4_tensor
 
 
 def state_text_chunk(rec, path, chunk):
-    """在 state_text 基础上,每 chunk 步插入 `[重规划]` 提示行。
-
-    只在 path 长度是 chunk 的倍数时插入,且不在最后一行后插。
-    """
-    txt = state_text(rec, path)
-    if not path or len(path) % chunk != 0:
-        return txt
-    return txt + "[重规划] 当前位置已更新,请重新判断下一步方向。\n"
+    """在 state_text 基础上,每 chunk 步插入 `[重规划]` 提示行(保留历史全部重规划行)。"""
+    return state_text(rec, path, chunk=chunk)
 
 
 def eval_chunked(model, tok, aid, pool, device, chunk=5):
@@ -86,7 +80,8 @@ def eval_chunked(model, tok, aid, pool, device, chunk=5):
             pv = {a: float(p4[b, k]) for k, a in enumerate(ACTIONS)}
             top = max(legal, key=lambda a: pv[a])
             import math
-            ents.append(-sum(pv[a] * math.log(pv[a] + 1e-12) for a in legal))
+            z = sum(pv[a] for a in legal) + 1e-12
+            ents.append(-sum((pv[a] / z) * math.log(max(pv[a] / z, 1e-12)) for a in legal))
             dcur = e.bfs(s)
             opt = 0
             if dcur is not None:
@@ -132,7 +127,8 @@ def main():
            "rows": []}
     for split, data in SPECS:
         path = os.path.join(data, "samples.jsonl")
-        recs = [json.loads(l) for l in open(path, encoding="utf-8")]
+        with open(path, encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f]
         pool = [r for r in recs
                 if r["split_role"] == split and r["family"] == "T1"]
         if not pool:
@@ -143,8 +139,8 @@ def main():
         out["rows"].append(r)
         print(f"[chunk] {split}: {r}", flush=True)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    json.dump(out, open(args.out, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
     print(f"[chunk] saved {args.out}", flush=True)
 
 

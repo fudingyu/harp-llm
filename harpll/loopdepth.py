@@ -125,6 +125,8 @@ def install_loop(model, lo=8, hi=20, rounds=1, g_init=0.0):
     g_init: E11=0.0(零初始化);E11-v2=0.25(Hydrogen Q5 规格)。
     """
     lang = text_model(model)
+    if hasattr(lang, "loop_controller"):
+        raise RuntimeError("loop_controller 已安装,禁止重复 install_loop")
     n = len(lang.layers)
     if not (0 <= lo < hi <= n):
         raise ValueError(f"层区间非法:lo={lo} hi={hi} n={n}")
@@ -139,7 +141,7 @@ def install_loop(model, lo=8, hi=20, rounds=1, g_init=0.0):
     return ctl
 
 
-def load_loop_state(model, sd, verbose=True):
+def load_loop_state(model, sd, verbose=True, strict=True):
     """把 ckpt 里属于本模型的参数装载进去(LoRA + 门),返回命中数。"""
     msd = dict(model.named_parameters())
     hit, miss = 0, []
@@ -154,14 +156,16 @@ def load_loop_state(model, sd, verbose=True):
         print(f"[loop] 装载 {hit}/{len(sd)};缺 {len(miss)} 个键", flush=True)
         if miss:
             print(f"[loop] 例: {miss[:3]}", flush=True)
+    if strict and miss:
+        raise RuntimeError(f"[loop] 缺失 {len(miss)} 个参数键: {miss[:5]}")
     return hit
 
 
 # ---------------- G0 门禁 ----------------
 
 def _g0_texts(data_dir, n):
-    recs = [json.loads(l) for l in
-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     pool = [r for r in recs if r.get("family") == "T1"]
     out = []
     for r in pool[:n]:

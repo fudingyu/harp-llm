@@ -67,7 +67,6 @@ def main():
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     rounds_pool = [int(x) for x in args.rounds.split(",") if x.strip()]
-    torch.manual_seed(args.seed * 31 + 7)
     rounds_rng = random.Random(args.seed * 31 + 7)
 
     from transformers import AutoModelForCausalLM
@@ -186,15 +185,15 @@ def main():
         if done:
             break
         sd = {n: p.detach().cpu() for n, p in m.named_parameters()
-              if p.requires_grad}
+              if n.endswith((".A", ".B")) or "loop_gate" in n or p.requires_grad}
         torch.save(sd, os.path.join(out_dir, f"{args.cond}_ep{ep+1}.pt"))
 
     sd = {n: p.detach().cpu() for n, p in m.named_parameters()
-          if p.requires_grad}
+          if n.endswith((".A", ".B")) or "loop_gate" in n or p.requires_grad}
     torch.save(sd, os.path.join(out_dir, f"{args.cond}_lora.pt"))
-    json.dump({"args": vars(args), "steps": step, "loop_layers": n_loop,
-               "log": log}, open(os.path.join(out_dir, "train_log.json"), "w",
-                                 encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
+        json.dump({"args": vars(args), "steps": step, "loop_layers": n_loop,
+                   "log": log}, f, ensure_ascii=False, indent=1)
     print(f"[E11:{args.arm}] saved {out_dir}/{args.cond}_lora.pt "
           f"({step} steps)", flush=True)
 

@@ -18,10 +18,9 @@
 """
 from __future__ import annotations
 
-import sys
 import os
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import re
+import sys
 
 WALL = "#"
 FREE = "."
@@ -77,6 +76,9 @@ def parse_grid(text):
         glyph_rows.append(toks)
     h = len(glyph_rows)
     w = len(glyph_rows[0]) if h else 0
+    for i, r in enumerate(glyph_rows):
+        if len(r) != w:
+            raise ValueError(f"第 {i} 行宽度 {len(r)} != 首行宽度 {w}")
     obs, start, goal, sw, gc = set(), None, None, None, None
     for i in range(h):
         for j in range(w):
@@ -95,6 +97,17 @@ def parse_grid(text):
                 pass
             else:
                 raise ValueError(f"未知字符 {ch!r} @({i},{j})")
+    # 若起点/终点与开关/门重合被 K/X 覆盖, 从 head 中回退解析坐标
+    if start is None:
+        ms = re.search(r"S=\((\d+),(\d+)\)", head)
+        if ms:
+            start = (int(ms.group(1)), int(ms.group(2)))
+    if goal is None:
+        mg = re.search(r"G=\((\d+),(\d+)\)", head)
+        if mg:
+            goal = (int(mg.group(1)), int(mg.group(2)))
+    if start is None or goal is None:
+        raise ValueError(f"网格与头部均缺少起点或终点: start={start}, goal={goal}")
     gate = None
     if sw or gc:
         gate = {"switch": list(sw) if sw else None, "gate_cell": list(gc) if gc else None}

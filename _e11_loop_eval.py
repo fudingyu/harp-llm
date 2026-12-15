@@ -2,8 +2,7 @@
 """实验 11 评测:q_f(K) 曲线 + 自由运行三带(同权重,只改推理轮数 K)。
 
 口径(预注册 §5 冻结):
-  forced 步 = gold 路线上"没有任何合法动作能降低曼哈顿距离"的状态
-              (`md = {a: manh(step(s,a)) < manh(s)}` 为空)。
+  forced 步 = gold 路线上 BFS 唯一最优步 (`len(keep) == 1`, 与 qf_band 实现及 E10 同口径)。
   q_f       = 这些状态上模型在**合法动作**里 argmax 是否等于 gold 动作。
   解题      = 走到终点 **且** 步数恰为最短(`len(path)==len(answer.actions)`)。
 分母:主总体 = 数据里该带 family=T1 的全部题(带内 `ood_len` / 中带 `ood_len2` /
@@ -49,12 +48,13 @@ def build_model(root, seed, cond, lo, hi, device, loop_on=True):
 
 
 def gold_states(rec):
+    """返回 [(a, s_post), ...] 黄金路径(与 state_text 走后状态口径一致)。"""
     env = T1Env(rec["params"])
     s = env.init_state()
     path = []
     for a in rec["answer"]["actions"]:
-        path.append((a, s))
         s = env.step(s, a)
+        path.append((a, s))
     return env, path
 
 
@@ -69,20 +69,21 @@ def qf_band(m, tok, aid, recs, device, ctl, K, tag, view="nl"):
     rows, nf, nc = [], 0, 0
     for r in recs:
         env, path = gold_states(r)
-        for j, (ga, s) in enumerate(path):
+        s = env.init_state()
+        for j, (ga, s_post) in enumerate(path):
             dcur = env.bfs(s)
-            keep = [x for x in env.legal(s)
-                    if env.bfs(env.step(s, x)) == (None if dcur is None else dcur - 1)]
-            if len(keep) != 1:
-                continue
-            p = model_action_probs(m, tok, r, path[:j], device, aid, view=view)
             legal = env.legal(s)
-            ch = max(legal, key=lambda x: p[x])
-            ok = int(ch == keep[0])
-            rows.append([r["sample_id"], r["template_id"], j, len(keep), ok,
-                         keep[0], ch])
-            nf += 1
-            nc += ok
+            keep = [x for x in legal
+                    if dcur is not None and env.bfs(env.step(s, x)) == dcur - 1]
+            if len(keep) == 1:
+                p = model_action_probs(m, tok, r, path[:j], device, aid, view=view)
+                ch = max(legal, key=lambda x: p[x])
+                ok = int(ch == keep[0])
+                rows.append([r["sample_id"], r["template_id"], j, len(keep), ok,
+                             keep[0], ch])
+                nf += 1
+                nc += ok
+            s = s_post
     print(f"[qf:{tag}:K{K}] {nc}/{nf} = {nc/max(nf,1):.4f}", flush=True)
     return rows, nc, nf
 

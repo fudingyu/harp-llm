@@ -129,10 +129,11 @@ def main():
                     help="不抽恒等变换(默认抽;不抽会把右下象限饿死到 5%)")
     args = ap.parse_args()
 
-    rng = random.Random(args.seed)
-    recs = [json.loads(l) for l in open(os.path.join(args.src, "samples.jsonl"), encoding="utf-8")]
+    with open(os.path.join(args.src, "samples.jsonl"), encoding="utf-8") as f:
+        recs = [json.loads(l) for l in f]
     os.makedirs(args.out, exist_ok=True)
     out, skipped, styles = [], 0, {}
+    t1_idx = 0
     for rec in recs:
         # 只增广训练角色的 T1 题;验证/评测角色与其他题族原样输出
         if rec.get("family") != "T1" or rec.get("split_role") != "train":
@@ -153,7 +154,8 @@ def main():
             if args.no_id:
                 names = [n for n in names if n != "id"]
             k = max(1, args.per)
-            off = len(out)
+            off = t1_idx
+            t1_idx += 1
             picks = [(n, f, a) for n, f, a in TRANSFORMS
                      if n in {names[(off + i) % len(names)] for i in range(k)}]
         for name, fmap, amap in picks:
@@ -162,11 +164,6 @@ def main():
                 skipped += 1
                 if skipped <= 5:
                     print(f"[d4] skip {rec['sample_id']} {err}")
-                continue
-            if err:
-                if skipped <= 5:
-                    print(f"[d4] skip {rec['sample_id']} {err}")
-                skipped += 1
                 continue
             out.append(new)
 

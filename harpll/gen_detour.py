@@ -151,7 +151,8 @@ def main(argv=None):
     records = base + new_recs
     train = [r for r in records if r["split_role"] == "train"]
     t1 = [r for r in train if r["family"] == "T1"]
-    print(f"[train] {len(base) - 491} + {len(new_recs)} = {len(train)}")
+    n_base_train = sum(1 for r in base if r["split_role"] == "train")
+    print(f"[train] {n_base_train} + {len(new_recs)} = {len(train)}")
     print("[T1 path hist]", dict(sorted(Counter(
         len(r["answer"]["actions"]) for r in t1).items())))
 

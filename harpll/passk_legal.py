@@ -29,8 +29,6 @@ from .t1_value import (load_model, load_tok, _a_ids, T1Env, state_text,
                        ACTIONS)
 from .train_t3_grpo import batch_logits, idx4_tensor
 from .passk import pass_at_k, KS
-from . import pilot as cpu_pilot
-from .o1_cot import _mk_prompt
 
 
 def sample_legal(model, tok, aid, rec, env, topt, k, device, temp=1.0,
@@ -72,6 +70,9 @@ def sample_legal(model, tok, aid, rec, env, topt, k, device, temp=1.0,
                 ns = env.step(tr["s"], a)
                 tr["path"].append((a, ns))
                 tr["s"] = ns
+                if env.is_goal(ns):
+                    tr["done"] = 1
+                    tr["ok"] = int(len(tr["path"]) == topt)
     return [(tr["ok"], len(tr["path"])) for tr in states]
 
 
@@ -140,8 +141,8 @@ def main():
                sum(p["c"] for p in probs) / len(probs), 3),
            "pass_at_k": curve, "problems": probs}
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    json.dump(out, open(args.out, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
     print(f"[passk-legal] pass@k = {curve}", flush=True)
     print(f"[passk-legal] saved {args.out}", flush=True)
 

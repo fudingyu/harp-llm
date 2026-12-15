@@ -57,8 +57,9 @@ def batch_logits(model, tok, texts, device, chunk=None):
             h = model.model(input_ids=ids,
                             attention_mask=att).last_hidden_state
             last = att.sum(1) - 1
+            head = getattr(model, "lm_head", None) or model.model.embed_tokens
             hh = h[torch.arange(h.size(0), device=device), last]
-            outs.append(model.lm_head(hh).float())
+            outs.append(head(hh).float())
     return torch.cat(outs)
 
 
@@ -180,8 +181,9 @@ def forward_at_positions(model, ids_t, att_t, pos_list, device, i4):
     h = model.model(input_ids=ids_t.unsqueeze(0),
                     attention_mask=att_t.unsqueeze(0)
                     ).last_hidden_state[0]
+    head = getattr(model, "lm_head", None) or model.model.embed_tokens
     pl = torch.tensor(pos_list, device=device)
-    return model.lm_head(h[pl]).float()[:, i4]
+    return head(h[pl]).float()[:, i4]
 
 
 def traj_prefix_logits(model, tok, rec, path, device, i4):
@@ -190,16 +192,18 @@ def traj_prefix_logits(model, tok, rec, path, device, i4):
     for k in range(len(path)):
         pre = state_text(rec, path[:k]) + f"第{k + 1}步: "
         enc = tok(pre)["input_ids"]
+        head = getattr(model, "lm_head", None) or model.model.embed_tokens
         h = model.model(input_ids=torch.tensor([enc], device=device)
                         ).last_hidden_state[0, -1]
-        lgs.append(model.lm_head(h).float()[i4])
+        lgs.append(head(h).float()[i4])
     return torch.stack(lgs)
 
 
 # ---------- 监控评测(无门控 greedy,批量 lockstep) ----------
 
-def eval_passk(model, tok, aid, pool, device, k, temp=1.0):
-    """动作级 pass@k:每题 k 条采样轨迹(k==n → any-success),T=1.0 纯采样。"""
+def eval_passk(model, tok, aid, pool, device, k, temp=1.0,
+               view="", rel=False, replan=0, frontier_layers=0):
+    """动作级 pass@k:每题 k 条采样轨迹(要求精确最优长度),支持 view/rel/replan/frontier。"""
     was_training = model.training
     model.eval()
     i4 = idx4_tensor(aid, device)
@@ -220,16 +224,29 @@ def eval_passk(model, tok, aid, pool, device, k, temp=1.0):
                     if tr["done"]:
                         continue
                     s = tr["s"]
-                    if env.is_goal(s) and len(tr["path"]) >= topt:
+                    if env.is_goal(s):
                         tr["done"] = True
-                        tr["ok"] = 1
+                        tr["ok"] = int(len(tr["path"]) == topt)
                         continue
                     legal = env.legal(s)
                     if len(tr["path"]) >= topt + 8 or not legal:
                         tr["done"] = True
                         continue
-                    texts.append(state_text(rec, tr["path"])
-                                 + f"第{len(tr['path']) + 1}步: ")
+                    if view == "nl_frontier":
+                        from .frontier import state_text_frontier
+                        txt = (state_text_frontier(rec, tr["path"],
+                                                   max_layers=frontier_layers)
+                               + f"第{len(tr['path']) + 1}步: ")
+                    elif rel:
+                        dd = env.bfs(s)
+                        txt = (state_text(rec, tr["path"], rel=True,
+                                          chunk=replan, view=view or "nl")
+                               + f"还剩{0 if dd is None else dd}步: ")
+                    else:
+                        txt = (state_text(rec, tr["path"], chunk=replan,
+                                          view=view or "nl")
+                               + f"第{len(tr['path']) + 1}步: ")
+                    texts.append(txt)
                     alive.append((tr, legal))
                 if not alive:
                     break
@@ -287,7 +304,8 @@ def eval_greedy(model, tok, aid, pool, device, summary_every=0, rel=False,
                      + f"还剩{_d(i)}步: " for i in batch]
         else:
             texts = [state_text(pool[i], paths[i],
-                                summary_every=summary_every, chunk=replan)
+                                summary_every=summary_every, chunk=replan,
+                                view=view or "nl")
                      + f"第{len(paths[i]) + 1}步: " for i in batch]
         with torch.no_grad():
             lg = batch_logits(model, tok, texts, device)
@@ -297,7 +315,8 @@ def eval_greedy(model, tok, aid, pool, device, summary_every=0, rel=False,
             legal = e.legal(s)
             pv = {a: float(p4[b, k]) for k, a in enumerate(ACTIONS)}
             top = max(legal, key=lambda a: pv[a])
-            ents.append(-sum(pv[a] * math.log(pv[a] + 1e-12) for a in legal))
+            z = sum(pv[a] for a in legal) + 1e-12
+            ents.append(-sum((pv[a] / z) * math.log(max(pv[a] / z, 1e-12)) for a in legal))
             dcur = e.bfs(s)
             opt = 0
             if dcur is not None:
@@ -400,11 +419,16 @@ def main():
                                      "F0_lora.pt"), map_location="cpu")
         msd = dict(m.named_parameters())
         hit = 0
+        miss = []
         with torch.no_grad():
             for k, v in sd.items():
                 if k in msd:
                     msd[k].copy_(v.to(msd[k].dtype))
                     hit += 1
+                else:
+                    miss.append(k)
+        if hit != len(sd):
+            raise RuntimeError(f"[t3] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
         print(f"[t3] {root} 装载 {hit}/{len(sd)}", flush=True)
         return m
 
@@ -613,6 +637,8 @@ def main():
                 print(f"[t3] pass@{args.passk_eval} u{u}: "
                       f"in={r.get('passk')} deep={r.get('passk_deep')}",
                       flush=True)
+            with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
+                json.dump({"args": vars(args), "log": log}, f, ensure_ascii=False, indent=1)
             if ent_lo is not None:
                 rollout_temp = 1.2 if r["entropy"] < ent_lo else args.temp
             if args.stop_mode == "entropy":
@@ -644,12 +670,12 @@ def main():
 
     final = save("last")
     ev_final = monitor(u)
-    json.dump({"args": vars(args), "stop": stop, "log": log,
-               "eval_final": ev_final, "final_ckpt": final,
-               "fb_total": fb_total, "fb_rows": fb_rows,
-               "wall": round(time.time() - t0, 1)},
-              open(os.path.join(out_dir, "train_log.json"), "w",
-                   encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
+        json.dump({"args": vars(args), "stop": stop, "log": log,
+                   "eval_final": ev_final, "final_ckpt": final,
+                   "fb_total": fb_total, "fb_rows": fb_rows,
+                   "wall": round(time.time() - t0, 1)},
+                  f, ensure_ascii=False, indent=1)
     print(f"[t3] DONE stop={stop} u={u} final={ev_final}", flush=True)
 
 

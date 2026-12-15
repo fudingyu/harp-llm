@@ -381,7 +381,7 @@ def render_views(struct: Structure, style: str) -> dict:
                    f"方可进入。")
         nl += " 动作集 A={U,D,L,R}; 求 argmin|path|, s.t. 路径合法。"
     elif style == "alt_story":
-        nl = (f"一座 {p['w']} 行 {p['h']} 列的迷宫仓库，叉车停在 "
+        nl = (f"一座 {p['h']} 行 {p['w']} 列的迷宫仓库，叉车停在 "
               f"({p['start'][0]},{p['start'][1]}) 号货位，要开到 "
               f"({p['goal'][0]},{p['goal'][1]}) 号货位。")
         if obs:
@@ -396,7 +396,7 @@ def render_views(struct: Structure, style: str) -> dict:
     js = json.dumps({"template_id": struct.template_id, "params": p},
                     ensure_ascii=False, sort_keys=True)
 
-    math = (f"s0={tuple(p['start'])}; s*={tuple(p['goal'])}; "
+    math = (f"W={p['w']}; H={p['h']}; s0={tuple(p['start'])}; s*={tuple(p['goal'])}; "
             f"O={_cells_zh(obs)}; A={{U,D,L,R}}")
     if gate:
         math += (f"; enter({tuple(gate['gate_cell'])}) => "

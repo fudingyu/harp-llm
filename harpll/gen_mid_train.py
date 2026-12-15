@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--n", type=int, default=900)
     ap.add_argument("--lo", type=int, default=16)
     ap.add_argument("--hi", type=int, default=29)
-    ap.add_argument("--dedup", default="data/pilot_v8,data/long_train,data/ood_len3")
+    ap.add_argument("--dedup", default="data/pilot_v8,data/long_train,data/ood_len2,data/ood_len3")
     ap.add_argument("--seed", type=int, default=20261204)
     ap.add_argument("--split", default="train")
     ap.add_argument("--id-prefix", default="T1-MD")
@@ -109,13 +109,14 @@ def main():
         for r in recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    lens = sorted(r["complexity"]["path_len"] for r in recs)
-    hs = sorted(r["params"]["h"] for r in recs)
     print(f"[genmid] wrote {len(recs)} -> {args.out}", flush=True)
-    print(f"[genmid] path_len min={lens[0]} med={lens[len(lens)//2]} "
-          f"max={lens[-1]}", flush=True)
-    print(f"[genmid] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
-          flush=True)
+    if recs:
+        lens = sorted(r["complexity"]["path_len"] for r in recs)
+        hs = sorted(r["params"]["h"] for r in recs)
+        print(f"[genmid] path_len min={lens[0]} med={lens[len(lens)//2]} "
+              f"max={lens[-1]}", flush=True)
+        print(f"[genmid] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
+              flush=True)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ def probe_reach(model, tok, aid, pool, device, extra=8):
         batch = []
         for i in active:
             e, s, L = envs[i], states[i], len(paths[i])
-            if L >= (topts[i] or 0) + extra or not e.legal(s):
+            if e.is_goal(s) or L >= (topts[i] or 0) + extra or not e.legal(s):
                 continue
             batch.append(i)
         active = batch
@@ -149,8 +149,8 @@ def main():
     specs = SPECS if args.all_bands else [(args.split, args.data)]
     res = {"root": args.root, "rows": []}
     for split, data in specs:
-        recs = [json.loads(l) for l in
-                open(os.path.join(data, "samples.jsonl"), encoding="utf-8")]
+        with open(os.path.join(data, "samples.jsonl"), encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f]
         pool = [r for r in recs
                 if r["split_role"] == split and r["family"] == "T1"]
         if not pool:
@@ -162,8 +162,8 @@ def main():
               flush=True)
         res["rows"].append(s)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    json.dump(res, open(args.out, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(res, f, ensure_ascii=False, indent=1)
     print(f"[reach] saved {args.out}", flush=True)
 
 

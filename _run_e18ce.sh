@@ -1,6 +1,6 @@
 #!/bin/bash
 # E18-ce-margin:纯 one-hot CE + 成对 margin(去软目标),再测三套朝向(orig/rot180/rotfliph)
-set -u
+set -euo pipefail
 cd /root/harpll_cot_env
 export PYTHONPATH=/root/harpll_cot_env/env/perf_triton:/root/harpll_cot_env/env/perf_deps:/root/harpll_cot_env
 export HARP_HF_DIR=/root/harpll_cot_env/model/Qwen3.5-0.8B-hf
@@ -26,9 +26,10 @@ if [ "$rc2" != "0" ]; then echo "[chain] SMOKE_FAILED"; exit 5; fi
 
 echo "[chain] === 3/3 评测(orig + rot180 + rotfliph) $(date +%T)"
 ev() { tag=$1; dir=$2
+  mkdir -p out_calib
   python -u _e12_rollout.py --root out_e18/cemargin --tag "$tag" --rule none \
       --view nl_grid2d --data-dir "$dir" --device cuda \
-      2>&1 | grep --line-buffered -E '^\[e12|Traceback|Error'
+      2>&1 | tee "out_calib/e12_${tag}.log"
 }
 ev e18cemargin       data/e17_eval_orig
 ev e18cemargin_rot180  data/e17_eval_rot180
