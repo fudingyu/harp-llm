@@ -38,6 +38,7 @@
   - 文档 / 账本更新：`docs/<short-desc>`
 - **回滚方式**：不再手动建 `recover/` 目录备份；需要回退改动时使用 `git diff`、`git restore` 或 `git revert`，实验前先确保工作区干净或已提交。
 - **Commit 溯源**：每次在算家云或本地跑正式实验时，将当前 `git rev-parse --short HEAD`（及是否 dirty）记录到实验输出 JSON 或 `docs/*-RESULTS-*.md` 中，确保每份读数都能精确对应到代码版本。
+- **收尾提交门禁（每次改完必 commit）**：任何 Agent 修改代码、脚本或文档后、结束交付前，必须：① `git status --short` 核对并**仅暂存自己本轮改动的文件**（禁止盲目 `git add -A` 误带其他会话未完成草稿）；② 运行 `python -m pytest -q tests/test_invariants.py` 自检；③ 在当前工作分支执行 `git commit`（未 commit 不算收尾）；④ 若需同步给 Gemini Web，再执行 `tools\sync_gemini_snapshot.ps1`。
 
 ---
 

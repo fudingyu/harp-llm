@@ -1,5 +1,8 @@
 ﻿# Sync HEAD (Git-tracked files only, no .git) to Google Drive snapshots/latest/
 # Unchanged files are skipped by SHA-256 so Drive Desktop only syncs diffs.
+param(
+    [switch]$RequireClean
+)
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -7,6 +10,17 @@ $TargetRoot = "G:\我的云端硬盘\ai-sync\harp-llm\snapshots"
 $LatestDir = Join-Path $TargetRoot "latest"
 $Branch = (git -C $RepoRoot rev-parse --abbrev-ref HEAD).Trim()
 $Sha = (git -C $RepoRoot rev-parse --short HEAD).Trim()
+
+$dirtyLines = git -C $RepoRoot -c core.quotepath=false status --porcelain | Where-Object {
+    $_ -match '\.(py|sh|ps1|bat|md|json|gitattributes)$'
+}
+if ($dirtyLines -and $dirtyLines.Count -gt 0) {
+    Write-Warning ("Working tree has {0} uncommitted code/doc file(s); snapshot ONLY exports committed HEAD ({1})!" -f $dirtyLines.Count, $Sha)
+    $dirtyLines | ForEach-Object { Write-Warning ("  " + $_) }
+    if ($RequireClean) {
+        throw "Aborting because -RequireClean was specified. Commit your changes first."
+    }
+}
 
 $TmpTar = Join-Path $env:TEMP ("git_arch_harp_" + [guid]::NewGuid().ToString("N") + ".tar")
 $TmpDir = Join-Path $env:TEMP ("git_arch_harp_" + [guid]::NewGuid().ToString("N"))
