@@ -57,6 +57,16 @@ try {
     $meta = "repo=harp-llm`nbranch=$Branch`ncommit=$Sha`nfiles=$($srcFiles.Count)`nupdated=$(Get-Date -Format o)`n"
     [System.IO.File]::WriteAllText((Join-Path $TargetRoot "SNAPSHOT_VERSION.txt"), $meta, [System.Text.UTF8Encoding]::new($false))
 
+    $ReportsDir = "G:\我的云端硬盘\ai-sync\harp-llm\reports"
+    if (-not (Test-Path -LiteralPath $ReportsDir)) { New-Item -ItemType Directory -Path $ReportsDir -Force | Out-Null }
+    $HistFile = Join-Path $ReportsDir "SYNC_HISTORY.md"
+    if (-not (Test-Path -LiteralPath $HistFile)) {
+        [System.IO.File]::WriteAllText($HistFile, "# harp-llm Sync & Patch History`n`n", [System.Text.UTF8Encoding]::new($false))
+    }
+    $Subject = (git -C $RepoRoot log -1 --pretty=%s HEAD).Trim()
+    $Entry = "- [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] **SYNC_SNAPSHOT** | branch=``$Branch`` | commit=``$Sha`` ($Subject) | total=$($srcFiles.Count) copied=$copied removed=$removed | rollback: ``git reset --hard $Sha```n"
+    [System.IO.File]::AppendAllText($HistFile, $Entry, [System.Text.UTF8Encoding]::new($false))
+
     Write-Output ("Synced harp-llm @ {0} ({1}) -> {2} | total={3} ({4:N2} MB) copied={5} unchanged={6} removed={7}" -f $Sha, $Branch, $LatestDir, $srcFiles.Count, ($totalBytes / 1MB), $copied, $unchanged, $removed)
 } finally {
     if (Test-Path -LiteralPath $TmpTar) { Remove-Item -LiteralPath $TmpTar -Force -ErrorAction SilentlyContinue }
