@@ -1613,3 +1613,17 @@
   - 本地验证:`unittest test_e21_anchor.py` 5/5;`--selftest` PASS(832 步锚点往返;1 步/动作位/2 步历史 token 前缀对齐;合成反传);test_invariants 25/25。
   - 预注册判据:orig deep ≥26/50 且 非门类 ≥10/34、带内 ≥27/50、旋转 deep ≥ orig−5 → 突破;22–25 或非门类 6–9 中间带;≤21 收线纯 AR 线。
   - 待办:上 VPS(需开机 24HZXrIa 或克隆新实例)→ `--audit-len`(ctx 3072)→ 6ep 训练 → 冒烟 → 三朝向 + deep parse → 回传/备份/关机确认 → RESULTS-E21。
+
+- [pending] **E22(零训练口径复核)修复分支已备好(2026-12-16,`fix/lm-readout-token-align`,基于 E21 分支 HEAD)** —
+  审查发现 `harpll/t1_value.model_action_probs` 的 prompt 尾空格(`第k步: `)与训练 BPE token 边界错位一位
+  (训练 `第k步: D` = `:` + 合并 token ` D`;评测把独立空格 220 喂进模型再读其后 hidden 并在 ` D` 等 token 上取 softmax)。
+  波及 E12/E16/E17/E18/E18-margin/E18-ce-margin/E19/E20-LM 全部 LM 自由运行读数与 E11/E11-v2/E20 的 q_f;
+  E20-regΔ 用的是 `--head-hidden pre`(已对齐)⇒ 此前 E20-LM 与 regΔ 不在同一 token 位置。
+  - 代码:`model_action_probs(..., align=False)` 新增可选对齐开关(默认旧口径,不动历史脚本);
+    `_e12_rollout.py --lm-hidden {last,pre}` + 输出 JSON 加 `head_hidden`/`lm_hidden` 溯源字段;
+    `harpll/o1_cot.py` DAgger 完成区掩码 off-by-one 修复(原 `tok(head)` 多算尾空格 token → 续写首步动作 token 被 mask 掉);
+    `tests/test_invariants.py` 新增 `_BPEStubTokenizer`(空格+UDLR 合并)+ 3 条单测(28/28 pytest OK;修前 2 例 FAIL 已验证)。
+  - 预注册 `docs/PREREG-E22-READOUT-ALIGN-2026-12-16.md`;脚本 `_run_realign_check.sh`(E18-ce-margin / E20-LM × last/pre,深带 50 题)、`_push_realign.sh`。
+  - 待办:等 E21 跑完(或开机后)上传并跑 `_run_realign_check.sh`,按预注册判定写 RESULTS-E22。
+  - 未做(仅记录):`train_posjitter.py` / `train_wdet.py` 左截断会切题面(P2,旧已结案脚本未改);
+    `GeminiFeedback/harp-llm-fixes-bundle/` 38 个旧副本仍在 Git(是否清理待确认)。

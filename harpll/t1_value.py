@@ -452,11 +452,19 @@ def _a_ids(tok):
 
 
 def model_action_probs(model, tok, rec, path, device, aid,
-                       summary_every=0, view="nl"):
-    """模型在 '第{k+1}步: ' 后的四动作概率。"""
+                       summary_every=0, view="nl", align=False):
+    """模型在 '第{k+1}步: ' 后的四动作概率。
+
+    align=False(默认,历史口径): prompt 末尾保留尾空格。所有旧评测
+      (E12/E16/E17/E18/E19/E20-LM)都用此口径。
+    align=True(对齐口径): prompt 末尾不带空格(末 token 为 ':')。Qwen BPE 下训练文本
+      "第k步: D" 的空格与动作字母合并成单 token(" D"),序列中不存在独立空格 token 220;
+      align=False 会把 220 喂给模型再读其后的 hidden(与训练预测位置错位一位)。
+      对齐口径与训练 pred_pos 逐 token 一致,用于零训练复测旧读数是否被错位压低。
+    """
     import torch
-    text = state_text(rec, path, summary_every=summary_every, view=view) + \
-        f"第{len(path) + 1}步: "
+    suffix = f"第{len(path) + 1}步:" if align else f"第{len(path) + 1}步: "
+    text = state_text(rec, path, summary_every=summary_every, view=view) + suffix
     ids = tok(text)["input_ids"]
     with torch.no_grad():
         h = model.model(input_ids=torch.tensor([ids], device=device)

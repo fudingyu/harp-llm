@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import math
 import os
 import pathlib
@@ -88,6 +89,58 @@ class _FakeTokenizer:
     def decode(self, ids, **kwargs):
         inv = {v: k for k, v in self._vocab.items()}
         return "".join(inv.get(int(i), "?") for i in ids)
+
+
+class _BPEStubTokenizer:
+    """模拟 Qwen BPE 的关键合并行为: 空格+动作字母(U/D/L/R)合并成单 token。
+
+    其余字符逐字成 token; 独立空格(后不接动作字母)是单独 token。
+    专用于卡住“尾空格错位”类 bug(字符级 _FakeTokenizer 无法复现该合并)。
+    """
+
+    def __init__(self):
+        self.eos_token_id = 1
+        self.pad_token_id = 2
+        self._id_by_str = {"<eos>": 1, "<pad>": 2, " ": 3}
+        self._str_by_id = {1: "<eos>", 2: "<pad>", 3: " "}
+        for a in ("U", "D", "L", "R"):
+            self._intern(a)
+            self._intern(" " + a)
+
+    def _intern(self, s: str) -> int:
+        if s not in self._id_by_str:
+            i = len(self._id_by_str) + 1
+            self._id_by_str[s] = i
+            self._str_by_id[i] = s
+        return self._id_by_str[s]
+
+    def _spans(self, s: str):
+        spans = []
+        i = 0
+        while i < len(s):
+            if s[i] == " " and i + 1 < len(s) and s[i + 1] in "UDLR":
+                spans.append((i, i + 2))
+                i += 2
+            else:
+                spans.append((i, i + 1))
+                i += 1
+        return spans
+
+    def _tokenize(self, s: str):
+        return [self._intern(s[a:b]) for a, b in self._spans(s)]
+
+    def __call__(self, texts, padding=False, return_tensors=None,
+                 return_offsets_mapping=False, **kwargs):
+        single = isinstance(texts, str)
+        items = [texts] if single else list(texts)
+        all_ids = [self._tokenize(s) for s in items]
+        all_offs = [self._spans(s) for s in items]
+        att = [[1] * len(x) for x in all_ids]
+        out = {"input_ids": all_ids[0] if single else all_ids,
+               "attention_mask": att[0] if single else att}
+        if return_offsets_mapping:
+            out["offset_mapping"] = all_offs[0] if single else all_offs
+        return out
 
 
 def _sample_t1_rec(with_gate: bool = False, start_on_switch: bool = False):
@@ -525,6 +578,115 @@ class TestAdditionalP1P2Invariants(unittest.TestCase):
         src = (REPO_ROOT / "harpll" / "gen_d4_aug.py").read_text(encoding="utf-8")
         self.assertIn("t1_idx", src)
         self.assertNotIn("off = len(out)", src)
+
+
+# ---------------------------------------------------------------------------
+# Wave 4：BPE 尾空格 token 对齐不变量(2026-12-16)
+# ---------------------------------------------------------------------------
+
+class TestBPETokenAlignmentInvariants(unittest.TestCase):
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_model_action_probs_align_matches_training_prefix(self):
+        """align=True 的 prompt 必须逐 token 等于训练前缀(末 token 为 ':')；
+        默认旧口径(align=False)则只多出一个尾空格 token(与训练错位一位)。"""
+        from harpll.t1_value import T1Env, _a_ids, model_action_probs
+        from harpll.o1_cot import STEPS_MARK, ANS_MARK, cot_lines
+        from harpll import pilot as cpu_pilot
+
+        tok = _BPEStubTokenizer()
+        rec = _sample_t1_rec(with_gate=False)
+        env = T1Env(rec["params"])
+        s = env.init_state()
+        gold_path = []
+        for a in rec["answer"]["actions"]:
+            s = env.step(s, a)
+            gold_path.append((a, s))
+
+        train_txt = (rec["views"]["nl"] + STEPS_MARK
+                     + "\n".join(cot_lines(rec, 1)) + "\n"
+                     + ANS_MARK + cpu_pilot.answer_text(rec))
+        train_ids = tok(train_txt)["input_ids"]
+        aid = _a_ids(tok)
+        self.assertEqual(aid["D"], tok._id_by_str[" D"],
+                         "假分词器未模拟空格+字母合并")
+
+        class _CaptureLM:
+            def __init__(self, V):
+                self.seen = None
+                self.V = V
+
+            def model(self, input_ids):
+                self.seen = input_ids.tolist()
+                T = input_ids.shape[1]
+
+                class _Out:
+                    pass
+
+                o = _Out()
+                o.last_hidden_state = torch.zeros(1, T, 2)
+                return o
+
+            def lm_head(self, h):
+                return torch.zeros(self.V)
+
+        V = max(tok._str_by_id) + 2
+        colon_id = tok(":")["input_ids"][0]
+        space_id = tok._id_by_str[" "]
+        for k in (1, 2):
+            pref = gold_path[: k - 1]
+            m_last = _CaptureLM(V)
+            model_action_probs(m_last, tok, rec, pref, "cpu", aid, align=False)
+            m_pre = _CaptureLM(V)
+            model_action_probs(m_pre, tok, rec, pref, "cpu", aid, align=True)
+            ids_last = m_last.seen[0]
+            ids_pre = m_pre.seen[0]
+            self.assertEqual(ids_pre, train_ids[: len(ids_pre)],
+                             f"k={k}: align=True prompt 与训练 token 前缀不一致")
+            self.assertEqual(ids_last, ids_pre + [space_id],
+                             f"k={k}: align=False 应只多一个尾空格 token")
+            self.assertEqual(ids_pre[-1], colon_id)
+            # 对齐位置的下一个训练 token 必须是动作 token(" D" 等合并 token)
+            self.assertIn(train_ids[len(ids_pre)], set(aid.values()))
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_o1_cot_dagger_mask_includes_first_action_token(self):
+        """o1_cot DAgger 分支的完成区掩码必须覆盖续写首步的动作 token。"""
+        from harpll import o1_cot
+        from harpll.t1_value import T1Env
+
+        tok = _BPEStubTokenizer()
+        rec = _sample_t1_rec(with_gate=False)
+        acts = rec["answer"]["actions"]
+        self.assertGreaterEqual(len(acts), 2)
+        env = T1Env(rec["params"])
+        s0 = env.init_state()
+        s1 = env.step(s0, acts[0])
+        # 按 gen_dagger_sft._make_record 口径: start 移到前缀之后,answer=剩余后缀动作
+        rec["params"]["start"] = [s1[0], s1[1]]
+        rec["answer"] = {"actions": acts[1:], "optimal_len": len(acts) - 1}
+        rec["dagger_prefix"] = [{"action": acts[0],
+                                 "state": [s1[0], s1[1], int(s1[2])]}]
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "samples.jsonl"), "w",
+                      encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            rows = o1_cot.build_rows(td, tok, rec["split_role"], fmt="cot",
+                                     seed=0, view=None)
+        self.assertEqual(len(rows), 1)
+        seq, n_cpl, _, _ = rows[0]
+        head_txt = (rec["views"]["nl"] + o1_cot.STEPS_MARK
+                    + f"第1步: {acts[0]}, 走后位置=({s1[0]},{s1[1]})\n第2步:")
+        n_head = len(tok(head_txt)["input_ids"])
+        self.assertEqual(len(seq) - n_cpl, n_head,
+                         "DAgger 完成区掩码与前缀 token 数不对齐")
+        self.assertEqual(seq[n_head], tok(" " + acts[1])["input_ids"][0],
+                         "续写首步动作 token 被排除在完成区(被 mask 掉)")
+
+    def test_e12_rollout_lm_hidden_flag_wired(self):
+        src = (REPO_ROOT / "_e12_rollout.py").read_text(encoding="utf-8")
+        self.assertIn("--lm-hidden", src)
+        self.assertIn('align=(args.lm_hidden == "pre")', src)
 
 
 if __name__ == "__main__":

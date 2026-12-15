@@ -194,7 +194,15 @@ def build_rows(data_dir, tok, split_role, fmt="cot", seed=0, manifest=None,
         ids = tok(text)["input_ids"] + [tok.eos_token_id]
         # 完成区 = view 结束之后(计划+步骤+答案标记+答案+EOS),按 head 长度精确切;
         # 左截断(-CTX)只截 head,完成区完整保留
-        n_cpl = len(ids) - len(tok(head)["input_ids"])
+        if dagger and mid:
+            # dagger 分支 head 以 "第{k}步: " 结尾(带尾空格): tok(head) 单独分词时该空格
+            # 是独立 token,而 tok(text) 中空格与动作字母合并成单 token(如 " D")⇒ 用
+            # tok(head) 会多算 1 个前缀 token,把续写首步的动作 token 误排除在 CE 完成区之外。
+            # 改按去掉尾空格的 head 算前缀 token 数(与 tok(text) 逐 token 对齐)。
+            n_head_ids = len(tok(head[:-1])["input_ids"])
+        else:
+            n_head_ids = len(tok(head)["input_ids"])
+        n_cpl = len(ids) - n_head_ids
         _ctx = ctx or CTX
         seq = ids[-_ctx:]
         n_cpl = min(n_cpl, len(seq) - 2)

@@ -23,7 +23,8 @@ def fake_load_model(*a, **k):
     return Dummy()
 
 
-def fake_probs(model, tok, rec, path, device, aid, summary_every=0, view="nl"):
+def fake_probs(model, tok, rec, path, device, aid, summary_every=0, view="nl",
+               align=False):
     # 均匀概率;记录一次"实际用了哪个视角"
     R._view_used.append(view)
     legal = ("U", "D", "L", "R")

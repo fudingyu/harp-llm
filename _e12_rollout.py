@@ -199,6 +199,10 @@ def main():
     ap.add_argument("--head-hidden", default="last", choices=["last", "pre"],
                     help="last=旧口径(题面+'第k步: '含尾空格后 h[-1]);"
                          "pre=E20 口径(题面+'第k步:' 无尾空格 → h[-1] 即训练 pred_pos)")
+    ap.add_argument("--lm-hidden", default="last", choices=["last", "pre"],
+                    help="LM 头读出头位置: last=旧口径(题面+'第k步: '含尾空格后 h[-1],"
+                         "E12/E16–E20-LM 全部历史读数);pre=对齐口径(题面+'第k步:' 无尾空格,"
+                         "与训练 pred_pos 逐 token 一致)")
     ap.add_argument("--tie-break", default="model", choices=["model", "abstain"],
                     help="并列 argmin 时:model=按模型概率挑(默认);abstain=弃权(旧行为)")
     ap.add_argument("--limit", type=int, default=50)
@@ -299,7 +303,10 @@ def main():
             for j in range(MAX_STEPS):
                 if env.is_goal(s):
                     break
-                p = head_probs(r, path, aid) if head is not None else                     model_action_probs(m, tok, r, path, args.device, aid, view=args.view)
+                p = (head_probs(r, path, aid) if head is not None else
+                     model_action_probs(m, tok, r, path, args.device, aid,
+                                        view=args.view,
+                                        align=(args.lm_hidden == "pre")))
                 legal = env.legal(s)
                 if args.tv_source == "live":
                     dcur = env.bfs(s)
@@ -337,6 +344,7 @@ def main():
                "root": args.root, "seed": args.seed, "cond": args.cond,
                "view": args.view, "data_dir": ddir,
                "tau": args.tau, "gap": args.gap, "beta": args.beta,
+               "head_hidden": args.head_hidden, "lm_hidden": args.lm_hidden,
                "override_gate": bool(args.override_gate),
                "free": free, "rows": rows, "n_override": n_ov, "stats": st}
         fp = os.path.join(args.out_dir, f"e12_{args.tag}_{name}.json")
