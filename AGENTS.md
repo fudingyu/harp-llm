@@ -55,11 +55,11 @@
 - **发起审查前**：
   1. 确保改动已本地 `git commit`；
   2. 将当前分支名和 commit hash（`git rev-parse --short HEAD`）提供给 Gemini；
-  3. 导出纯代码快照（只含 Git 跟踪文件）到交换目录供 Gemini 审计：
-     ```bash
-     git archive -o "/g/我的云端硬盘/ai-sync/harp-llm/snapshots/code_$(git rev-parse --short HEAD).zip" HEAD
+  3. 因 Gemini Web 不能直接读取 `.zip`，请运行同步脚本将当前 `HEAD` 的纯净源码树（只含 Git 跟踪文件、不含 `.git`）增量同步到展开目录 `G:\我的云端硬盘\ai-sync\harp-llm\snapshots\latest\`：
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File tools\sync_gemini_snapshot.ps1
      ```
-     或仅导出分支改动：`git diff main...HEAD > "/g/我的云端硬盘/ai-sync/harp-llm/patches/branch_$(git rev-parse --short HEAD).patch"`。
+     或仅导出增量补丁给 Gemini：`git diff <base>..HEAD > "/g/我的云端硬盘/ai-sync/harp-llm/patches/diff_$(git rev-parse --short HEAD).patch"`。
 - **合入 Gemini 补丁时**：
   1. 从 `G:\我的云端硬盘\ai-sync\harp-llm\patches\` 读取 Gemini 写入的 `.patch` 文件；
   2. 先切新分支（如 `git checkout -b gemini/<topic>`）；
