@@ -1,0 +1,242 @@
+{
+ "generated": "2026-11-21",
+ "target": "new RTX3060 instance",
+ "files": {
+  "harpll/__init__.py": {
+   "size": 157,
+   "md5": "3a83430bf102130d7cd067c6a56ea29d"
+  },
+  "harpll/aggregate.py": {
+   "size": 7909,
+   "md5": "ee5be067677f1b5ec522278849f7f230"
+  },
+  "harpll/audits.py": {
+   "size": 7711,
+   "md5": "70147b153aa50dc09e1472dc859ae475"
+  },
+  "harpll/cot_compare.py": {
+   "size": 4718,
+   "md5": "58109399fe59d73d6cd1259ab6b2b4f6"
+  },
+  "harpll/cot_eval_extra.py": {
+   "size": 6100,
+   "md5": "1c445aec9b8ea8441dab3b59e61014eb"
+  },
+  "harpll/cot_probe.py": {
+   "size": 5509,
+   "md5": "1388cd7ab6b947e5cd03c88d5e978c04"
+  },
+  "harpll/cot_probe_icl.py": {
+   "size": 6321,
+   "md5": "9c0ee7d4feb0f250e82dec66af11a250"
+  },
+  "harpll/cot_vote.py": {
+   "size": 12332,
+   "md5": "7847ddf11403ed77ec74b8a6f0b8873a"
+  },
+  "harpll/counterfactual.py": {
+   "size": 3493,
+   "md5": "6525d3d84a671dcce54686ea745ea915"
+  },
+  "harpll/crossdomain.py": {
+   "size": 2277,
+   "md5": "2d0bda13c222c0d739228af67c55812b"
+  },
+  "harpll/curriculum.py": {
+   "size": 6607,
+   "md5": "cb23886c9cd9859cf7af168a7d61b22e"
+  },
+  "harpll/diag_beam.py": {
+   "size": 5700,
+   "md5": "d5e3ec1f2913bdce8918dda7552b03c3"
+  },
+  "harpll/diag_d0.py": {
+   "size": 9178,
+   "md5": "8fbcec886fe330ee5e7e3f64eddb0b98"
+  },
+  "harpll/diag_prim.py": {
+   "size": 3905,
+   "md5": "bdae43cea2c92f0a6be7f47603159994"
+  },
+  "harpll/diag_topk.py": {
+   "size": 4243,
+   "md5": "fc493d93d76b0df55b5ec592be9378c2"
+  },
+  "harpll/gen.py": {
+   "size": 12875,
+   "md5": "6b77c5d94f7cc00e91c106e9b511139e"
+  },
+  "harpll/gen_selftest.py": {
+   "size": 4265,
+   "md5": "c642f64a820c47e75b4be56b9b506395"
+  },
+  "harpll/gen_v5.py": {
+   "size": 11179,
+   "md5": "cec30de862dcb1ea1a7ea4766326d747"
+  },
+  "harpll/gen_v7.py": {
+   "size": 5933,
+   "md5": "7210fd6c6b73b98ae2d2ec800cae4d4c"
+  },
+  "harpll/gen_v8.py": {
+   "size": 6118,
+   "md5": "507e23f32b0d42b55bde4f95a83342f4"
+  },
+  "harpll/gen_v8t4.py": {
+   "size": 5679,
+   "md5": "6ac36648d588fa2978ffe5b1806428c6"
+  },
+  "harpll/o1_cot.py": {
+   "size": 26405,
+   "md5": "7b40d6d0ca2b46d13e860382a36ebd8d"
+  },
+  "harpll/o1_e2.py": {
+   "size": 16042,
+   "md5": "3df7d23c464e49b18f389917a17453ee"
+  },
+  "harpll/o1_gate0.py": {
+   "size": 7087,
+   "md5": "bce3d3f7342a1e7b81fc530e1913115d"
+  },
+  "harpll/o1_gate2.py": {
+   "size": 11945,
+   "md5": "aa34f84c8c85bd1b6a464b7ba4031c78"
+  },
+  "harpll/o1_matrix.py": {
+   "size": 15227,
+   "md5": "1c210aad54108bada5d87abe248cf6c4"
+  },
+  "harpll/o1_spike_cpu.py": {
+   "size": 5705,
+   "md5": "2a0703afa0c4b5ec79b451e88499c5a6"
+  },
+  "harpll/o1_triage.py": {
+   "size": 21570,
+   "md5": "82b1a0978dfc7391f16c5627d4e88f4e"
+  },
+  "harpll/p1_guided_decode.py": {
+   "size": 6107,
+   "md5": "d9f2d35ef6577ca0ccd0b3838007b735"
+  },
+  "harpll/p1_probe_decode.py": {
+   "size": 5163,
+   "md5": "849788dc09c15b509c0c0288fbefa0ef"
+  },
+  "harpll/pilot.py": {
+   "size": 19811,
+   "md5": "0567cee97e4d323325ad08c8506efb69"
+  },
+  "harpll/registry.py": {
+   "size": 9791,
+   "md5": "c4d8474b68b65777df4e3ebcb9a0793b"
+  },
+  "harpll/rocm_spike.py": {
+   "size": 4003,
+   "md5": "19d9ffadac992ba20125dd3b452ccf8b"
+  },
+  "harpll/rocm_stability_probe.py": {
+   "size": 3970,
+   "md5": "d0bd50e378eddd18fb58b07c1da810de"
+  },
+  "harpll/run_matrix.py": {
+   "size": 17349,
+   "md5": "f7dabe51796e092aa670b7f3502f5a0c"
+  },
+  "harpll/splits.py": {
+   "size": 1008,
+   "md5": "f42bd5138e1d027cef767f566b5189d2"
+  },
+  "harpll/structure.py": {
+   "size": 1880,
+   "md5": "aa41b80280024a106529add85ad4efd0"
+  },
+  "harpll/t1_detour_planner.py": {
+   "size": 6626,
+   "md5": "7597a7383d618cb822e63302410af069"
+  },
+  "harpll/t1_path.py": {
+   "size": 16940,
+   "md5": "459ee677dbca049ced4c4cdb8023386a"
+  },
+  "harpll/t1_ranker.py": {
+   "size": 12719,
+   "md5": "6db440b0ac421626ff7614dfcf09e230"
+  },
+  "harpll/t1_tf_probe.py": {
+   "size": 7778,
+   "md5": "e662adc33c5c974e9241b10e48850b55"
+  },
+  "harpll/t1_value.py": {
+   "size": 31363,
+   "md5": "1f5fa00986e4ca88e2579b171c004458"
+  },
+  "harpll/t2_transfer.py": {
+   "size": 13739,
+   "md5": "2c5c36607efe7c4e8210d92cdce4b163"
+  },
+  "harpll/t4_program.py": {
+   "size": 13053,
+   "md5": "525936876ae50db2b3d3d2a98df0e03c"
+  },
+  "harpll/vk_eval.py": {
+   "size": 14357,
+   "md5": "ffd8eef0831e0b8099e3099937800afa"
+  },
+  "harpll/vk_pilot.py": {
+   "size": 56505,
+   "md5": "09877b9daf5d624eeab81c635e70d476"
+  },
+  "harpll/vk_wgsl.py": {
+   "size": 33457,
+   "md5": "20d0e91615567e6f05ad610031e84db6"
+  },
+  "env/requirements.txt": {
+   "size": 572,
+   "md5": "54c75a907bac5c538a27e420b21d6e6d"
+  },
+  "env/install_check.py": {
+   "size": 3341,
+   "md5": "b5dc467b2608de26fc1cfe9fc94919a8"
+  },
+  "sitecustomize.py": {
+   "size": 424,
+   "md5": "d0af384c913bdcf20a7d4f46f9c00914"
+  },
+  "RUN.md": {
+   "size": 4461,
+   "md5": "19a9f226fc4cc2ac3d68ee8112fdc3b7"
+  },
+  "out/pilot_v2/samples.jsonl": {
+   "size": 1970205,
+   "md5": "4edf2a23afd03feea6ba85aff5d8c00f"
+  },
+  "out/pilot_v5/samples.jsonl": {
+   "size": 6170299,
+   "md5": "8b492df2e4ab6fbaf0c43d4ede948467"
+  },
+  "out/pilot_v7/samples.jsonl": {
+   "size": 6889678,
+   "md5": "af3421d40aef8dc15c64f20d30f52b88"
+  },
+  "out/pilot_v2/manifest.json": {
+   "size": 914,
+   "md5": "9cb3533fb037950265972ba429a6556a"
+  },
+  "out/pilot_v5/manifest.json": {
+   "size": 2194,
+   "md5": "52906b864eefe8503ef14c32ea5fabcb"
+  },
+  "out/pilot_v7/manifest.json": {
+   "size": 2355,
+   "md5": "6810aed68930c4e04071af8aef0a8c22"
+  },
+  "vps/README.md": {
+   "size": 8189,
+   "md5": "bf1fcf454b0fcbc3b4c2afd32c3dda75"
+  },
+  "HANDOFF.md": {
+   "size": 45240,
+   "md5": "5379469ebbb667592a69850855249943"
+  }
+ }
+}

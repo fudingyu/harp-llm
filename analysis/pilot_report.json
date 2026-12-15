@@ -1,0 +1,251 @@
+{
+  "n_total": 2993,
+  "train_dup": {
+    "T1": {
+      "train_n": 834,
+      "dup": 0,
+      "dup_rate": 0.0
+    },
+    "T2": {
+      "train_n": 834,
+      "dup": 0,
+      "dup_rate": 0.0
+    },
+    "T4": {
+      "train_n": 834,
+      "dup": 0,
+      "dup_rate": 0.0
+    }
+  },
+  "t1_decorative": {
+    "T1-corridor-01": {
+      "n": 278,
+      "deco_rate": 0.0
+    },
+    "T1-rooms-01": {
+      "n": 278,
+      "deco_rate": 0.0
+    },
+    "T1-gate-01": {
+      "n": 278,
+      "deco_rate": 0.939
+    }
+  },
+  "t2_rule_vacuous": {
+    "T2-rule-threshold-01/train": {
+      "n": 278,
+      "vacuous_rate": 0.0
+    },
+    "T2-rule-threshold-01/ood_len": {
+      "n": 10,
+      "vacuous_rate": 0.0
+    },
+    "T2-rule-order-01/train": {
+      "n": 278,
+      "vacuous_rate": 0.0
+    },
+    "T2-rule-order-01/ood_len": {
+      "n": 10,
+      "vacuous_rate": 0.0
+    }
+  },
+  "t4_decorative": {
+    "branch": {
+      "decorative": 0,
+      "total": 278,
+      "rate": 0.0
+    },
+    "loop": {
+      "decorative": 0,
+      "total": 278,
+      "rate": 0.0
+    }
+  },
+  "t4_value_top5": [
+    [
+      -2,
+      61
+    ],
+    [
+      3,
+      60
+    ],
+    [
+      6,
+      54
+    ],
+    [
+      -1,
+      54
+    ],
+    [
+      1,
+      51
+    ]
+  ],
+  "counterfactual": {
+    "T1": {
+      "n": 8,
+      "flip_rate": 0.375,
+      "unreachable_rate": 0.0
+    },
+    "T2": {
+      "n": 8,
+      "flip_rate": 0.5,
+      "unreachable_rate": 0.375
+    },
+    "T4": {
+      "n": 8,
+      "flip_rate": 0.5,
+      "unreachable_rate": 0.0
+    }
+  },
+  "ood_len_boundary": {
+    "T1-corridor-01": {
+      "axis": "path_len",
+      "train_max": 12,
+      "ood_min": 16,
+      "ok": true
+    },
+    "T1-rooms-01": {
+      "axis": "path_len",
+      "train_max": 12,
+      "ood_min": 16,
+      "ok": true
+    },
+    "T1-gate-01": {
+      "axis": "path_len",
+      "train_max": 10,
+      "ood_min": 15,
+      "ok": true
+    },
+    "T2-chain-01": {
+      "axis": "ref_len",
+      "train_max": 6,
+      "ood_min": 7,
+      "ok": true
+    },
+    "T2-rule-threshold-01": {
+      "axis": "ref_len",
+      "train_max": 6,
+      "ood_min": 7,
+      "ok": true
+    },
+    "T2-rule-order-01": {
+      "axis": "ref_len",
+      "train_max": 6,
+      "ood_min": 7,
+      "ok": true
+    },
+    "T4-seq-01": {
+      "axis": "stmts",
+      "train_max": 7,
+      "ood_min": 14,
+      "ok": true
+    },
+    "T4-branch-01": {
+      "axis": "stmts",
+      "train_max": 10,
+      "ood_min": 14,
+      "ok": true
+    },
+    "T4-loop-01": {
+      "axis": "k",
+      "train_max": 3,
+      "ood_min": 5,
+      "ok": true
+    }
+  },
+  "ood_comp_align": {
+    "T1": {
+      "axis": "path_len",
+      "train_med": 9,
+      "comp_med": 9,
+      "aligned": true,
+      "comp_n": 16
+    },
+    "T2": {
+      "axis": "ref_len",
+      "train_med": 5,
+      "comp_med": 5,
+      "aligned": true,
+      "comp_n": 12
+    },
+    "T4": {
+      "axis": "k",
+      "train_med": 2,
+      "comp_med": 3,
+      "aligned": true,
+      "comp_n": 20
+    }
+  },
+  "style_twins": {
+    "T1": {
+      "n": 72,
+      "unique_twin": 64,
+      "max_reuse": 2
+    },
+    "T2": {
+      "n": 72,
+      "unique_twin": 64,
+      "max_reuse": 2
+    },
+    "T4": {
+      "n": 72,
+      "unique_twin": 59,
+      "max_reuse": 2
+    }
+  },
+  "ood_domain": {
+    "n": 6,
+    "distinct_caps_shapes": 6,
+    "distinct_init_shapes": 6,
+    "note": "c0 必占量保 min_steps=L 等价; init 余量散布 c1..c3"
+  },
+  "view_tokens": {
+    "T1": {
+      "per_view_chars": {
+        "nl": 143,
+        "json": 184,
+        "math": 97,
+        "code": 168
+      },
+      "tokens_cjk_aware": 217,
+      "tokens_chars_div4": 217
+    },
+    "T2": {
+      "per_view_chars": {
+        "nl": 184,
+        "json": 212,
+        "math": 119,
+        "code": 140
+      },
+      "tokens_cjk_aware": 235,
+      "tokens_chars_div4": 235
+    },
+    "T4": {
+      "per_view_chars": {
+        "nl": 91,
+        "json": 201,
+        "math": 67,
+        "code": 96
+      },
+      "tokens_cjk_aware": 148,
+      "tokens_chars_div4": 148
+    }
+  },
+  "throughput": {
+    "T1": {
+      "samples_per_sec": 4094.0,
+      "full_scale_hours": 0.0
+    },
+    "T2": {
+      "samples_per_sec": 2148.17,
+      "full_scale_hours": 0.0
+    },
+    "T4": {
+      "samples_per_sec": 24429.97,
+      "full_scale_hours": 0.0
+    }
+  }
+}

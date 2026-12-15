@@ -1,0 +1,60 @@
+# harp-llm .gitignore — 代码与文档走 Git，权重/数据集/运行产物留网盘或算家云
+
+# --- 模型权重与张量 ---
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.gguf
+*.onnx
+*.npy
+*.npz
+
+# --- 数据集与大型转储 ---
+data/
+*.jsonl
+probe_*.json
+vps/_*.txt
+
+# --- 实验输出与临时目录 ---
+out/
+out_*/
+_tmp/
+_tmp_*/
+mig_staging/
+recover/
+
+# --- 历史环境拷贝与冗余快照 ---
+harpll_cot_env/
+mx150_bench/
+tests/_preopt_backup/
+
+# --- 编译产物、压缩包与运行日志 ---
+*.tar.gz
+*.tgz
+*.zip
+*.gz
+*.exe
+*.dll
+*.so
+*.pyd
+*.pyc
+*.pyo
+__pycache__/
+.pytest_cache/
+*.log
+*.err
+*.b64
+*.bak
+
+# --- 本地环境与凭据（严禁入库） ---
+.venv/
+venv/
+env/
+.env
+.env.*
+*VPS*.txt
+*.pem
+*.key
+.DS_Store
+Thumbs.db

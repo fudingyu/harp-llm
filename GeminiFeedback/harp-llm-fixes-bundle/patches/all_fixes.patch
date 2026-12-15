@@ -1,0 +1,1662 @@
+diff --git a/_e11_loop_eval.py b/_e11_loop_eval.py
+--- a/_e11_loop_eval.py	2026-12-15 07:35:41.067534601 +0000
++++ b/_e11_loop_eval.py	2026-12-15 07:47:18.662311116 +0000
+@@ -2,8 +2,7 @@
+ """实验 11 评测:q_f(K) 曲线 + 自由运行三带(同权重,只改推理轮数 K)。
+ 
+ 口径(预注册 §5 冻结):
+-  forced 步 = gold 路线上"没有任何合法动作能降低曼哈顿距离"的状态
+-              (`md = {a: manh(step(s,a)) < manh(s)}` 为空)。
++  forced 步 = gold 路线上 BFS 唯一最优步 (`len(keep) == 1`, 与 qf_band 实现及 E10 同口径)。
+   q_f       = 这些状态上模型在**合法动作**里 argmax 是否等于 gold 动作。
+   解题      = 走到终点 **且** 步数恰为最短(`len(path)==len(answer.actions)`)。
+ 分母:主总体 = 数据里该带 family=T1 的全部题(带内 `ood_len` / 中带 `ood_len2` /
+@@ -49,12 +48,13 @@
+ 
+ 
+ def gold_states(rec):
++    """返回 [(a, s_post), ...] 黄金路径(与 state_text 走后状态口径一致)。"""
+     env = T1Env(rec["params"])
+     s = env.init_state()
+     path = []
+     for a in rec["answer"]["actions"]:
+-        path.append((a, s))
+         s = env.step(s, a)
++        path.append((a, s))
+     return env, path
+ 
+ 
+@@ -69,20 +69,21 @@
+     rows, nf, nc = [], 0, 0
+     for r in recs:
+         env, path = gold_states(r)
+-        for j, (ga, s) in enumerate(path):
++        s = env.init_state()
++        for j, (ga, s_post) in enumerate(path):
+             dcur = env.bfs(s)
+-            keep = [x for x in env.legal(s)
+-                    if env.bfs(env.step(s, x)) == (None if dcur is None else dcur - 1)]
+-            if len(keep) != 1:
+-                continue
+-            p = model_action_probs(m, tok, r, path[:j], device, aid, view=view)
+             legal = env.legal(s)
+-            ch = max(legal, key=lambda x: p[x])
+-            ok = int(ch == keep[0])
+-            rows.append([r["sample_id"], r["template_id"], j, len(keep), ok,
+-                         keep[0], ch])
+-            nf += 1
+-            nc += ok
++            keep = [x for x in legal
++                    if dcur is not None and env.bfs(env.step(s, x)) == dcur - 1]
++            if len(keep) == 1:
++                p = model_action_probs(m, tok, r, path[:j], device, aid, view=view)
++                ch = max(legal, key=lambda x: p[x])
++                ok = int(ch == keep[0])
++                rows.append([r["sample_id"], r["template_id"], j, len(keep), ok,
++                             keep[0], ch])
++                nf += 1
++                nc += ok
++            s = s_post
+     print(f"[qf:{tag}:K{K}] {nc}/{nf} = {nc/max(nf,1):.4f}", flush=True)
+     return rows, nc, nf
+ 
+diff --git a/_e12_rollout.py b/_e12_rollout.py
+--- a/_e12_rollout.py	2026-12-15 07:35:41.196534558 +0000
++++ b/_e12_rollout.py	2026-12-15 07:48:37.619285802 +0000
+@@ -117,7 +117,6 @@
+             return best, best != base, None
+         return base, False, None
+     raise SystemExit(f"未知规则 {rule}")
+-    return (cand[0], cand[0] != base, r) if fire else (base, False, r)
+ 
+ 
+ def stats(rows):
+@@ -262,17 +261,19 @@
+         if name not in want:
+             continue
+         ddir = args.data_dir or ddir
+-        recs = [json.loads(l) for l in open(os.path.join(ddir, "samples.jsonl"), encoding="utf-8")]
++        with open(os.path.join(ddir, "samples.jsonl"), encoding="utf-8") as f:
++            recs = [json.loads(l) for l in f]
+         pool = [r for r in recs if r.get("split_role") == split and r.get("family") == "T1"][:args.limit]
+         # 防 view 透传丢失(2026-12-15 实际踩到:签名接了 view 但内部漏传,训练用 2D 而评测读 1D)
+         if args.view and args.view != "nl" and pool:
+-            want_head = pool[0]["views"].get(args.view)
++            miss = [r.get("sample_id") for r in pool if args.view not in (r.get("views") or {})]
++            if miss:
++                raise RuntimeError(f"--view {args.view} missing in {len(miss)}/{len(pool)} samples (first: {miss[0]})")
++            want_head = pool[0]["views"][args.view]
+             got = state_text(pool[0], [], view=args.view).split("步骤：")[0].rstrip("\n")
+-            if want_head is None:
+-                raise RuntimeError(f"--view {args.view} not present in this corpus (would silently fall back to nl)")
+             if got != want_head:
+                 raise RuntimeError("view not effective: head mismatch (check state_text plumbing)")
+-            print(f"[e12:{args.tag}] view={args.view} OK", flush=True)
++            print(f"[e12:{args.tag}] view={args.view} OK ({len(pool)} samples verified)", flush=True)
+         free, rows = [], []
+         n_ov = 0
+         for r in pool:
+@@ -318,11 +319,14 @@
+         k = sum(x[2] for x in free)
+         st = stats(rows)
+         out = {"tag": args.tag, "band": name, "rule": args.rule,
++               "root": args.root, "seed": args.seed, "cond": args.cond,
++               "view": args.view, "data_dir": ddir,
+                "tau": args.tau, "gap": args.gap, "beta": args.beta,
+                "override_gate": bool(args.override_gate),
+                "free": free, "rows": rows, "n_override": n_ov, "stats": st}
+         fp = os.path.join(args.out_dir, f"e12_{args.tag}_{name}.json")
+-        json.dump(out, open(fp, "w", encoding="utf-8"), ensure_ascii=False)
++        with open(fp, "w", encoding="utf-8") as f:
++            json.dump(out, f, ensure_ascii=False)
+         print(f"[e12:{args.tag}:{name}] 解题 {k}/{len(free)}={k/max(len(free),1):.3f}  "
+               f"覆盖 {n_ov} 次  a={st['a']:.3f} b={st['b']:.3f} 错误段均长={st['run_mean']:.2f} "
+               f"-> {fp}", flush=True)
+diff --git a/_e18ce_fetch.sh b/_e18ce_fetch.sh
+--- a/_e18ce_fetch.sh	2026-12-15 07:21:31.051793073 +0000
++++ b/_e18ce_fetch.sh	2026-12-15 07:47:18.675311112 +0000
+@@ -1,8 +1,11 @@
+ #!/bin/bash
+ # E18-ce-margin 回传 + 判读 + 备份(本地执行,链跑完后)
+-set -eu
++set -euo pipefail
+ cd "$(dirname "$0")"
+-PY=/c/Python313/python.exe
++PY="${PYTHON:-/c/Python313/python.exe}"
++if ! command -v "$PY" >/dev/null 2>&1; then
++  PY="python3"
++fi
+ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"
+ mkdir -p out_calib
+ 
+@@ -13,11 +16,19 @@
+ $PY vps/vps_run.py --timeout 90 "cd /root/harpll_cot_env && md5sum out_calib/e12_e18cemargin*.json out_e18/cemargin/seed20261113/F0/F0_lora.pt"
+ 
+ echo "=== 3. 下载 9 JSON"
++missing=0
+ for o in "" "_rot180" "_rotfliph"; do
+   for b in in mid deep; do
+-    $PY vps/vps_download.py "/root/harpll_cot_env/out_calib/e12_e18cemargin${o}_${b}.json" "out_calib/e12_e18cemargin${o}_${b}.json" >/dev/null || echo "  ! 缺 e18cemargin${o}_${b}"
++    if ! "$PY" vps/vps_download.py "/root/harpll_cot_env/out_calib/e12_e18cemargin${o}_${b}.json" "out_calib/e12_e18cemargin${o}_${b}.json" >/dev/null; then
++      echo "  ! 缺 e18cemargin${o}_${b}" >&2
++      missing=$((missing + 1))
++    fi
+   done
+ done
++if [ "$missing" -gt 0 ]; then
++  echo "[FAIL] 缺失 ${missing} 个评测 JSON, 中止后续判读" >&2
++  exit 1
++fi
+ 
+ echo "=== 4. 本地判读"
+ python _e18ce_read.py
+diff --git a/_run_e18ce.sh b/_run_e18ce.sh
+--- a/_run_e18ce.sh	2026-12-15 07:21:31.092793061 +0000
++++ b/_run_e18ce.sh	2026-12-15 07:47:18.663311116 +0000
+@@ -1,6 +1,6 @@
+ #!/bin/bash
+ # E18-ce-margin:纯 one-hot CE + 成对 margin(去软目标),再测三套朝向(orig/rot180/rotfliph)
+-set -u
++set -euo pipefail
+ cd /root/harpll_cot_env
+ export PYTHONPATH=/root/harpll_cot_env/env/perf_triton:/root/harpll_cot_env/env/perf_deps:/root/harpll_cot_env
+ export HARP_HF_DIR=/root/harpll_cot_env/model/Qwen3.5-0.8B-hf
+@@ -26,9 +26,10 @@
+ 
+ echo "[chain] === 3/3 评测(orig + rot180 + rotfliph) $(date +%T)"
+ ev() { tag=$1; dir=$2
++  mkdir -p out_calib
+   python -u _e12_rollout.py --root out_e18/cemargin --tag "$tag" --rule none \
+       --view nl_grid2d --data-dir "$dir" --device cuda \
+-      2>&1 | grep --line-buffered -E '^\[e12|Traceback|Error'
++      2>&1 | tee "out_calib/e12_${tag}.log"
+ }
+ ev e18cemargin       data/e17_eval_orig
+ ev e18cemargin_rot180  data/e17_eval_rot180
+diff --git a/_smoke_gate.py b/_smoke_gate.py
+--- a/_smoke_gate.py	2026-12-15 07:35:41.838534354 +0000
++++ b/_smoke_gate.py	2026-12-15 07:48:37.619285802 +0000
+@@ -33,62 +33,77 @@
+     args = ap.parse_args()
+ 
+     tag = "smoke"
+-    tmp = tempfile.mkdtemp(prefix="smoke_")
+-    cmd = [sys.executable, "-u", "_e12_rollout.py", "--root", args.root,
+-           "--tag", tag, "--rule", args.rule, "--view", args.view,
+-           "--bands", args.bands, "--limit", str(args.limit),
+-           "--device", args.device, "--out-dir", tmp]
+-    if args.data_dir:
+-        cmd += ["--data-dir", args.data_dir]
+-    print("[smoke] run:", " ".join(cmd[-8:]), flush=True)
+-    p = subprocess.run(cmd, capture_output=True, text=True)
+-    out = p.stdout + p.stderr
+-    ok = (p.returncode == 0)
++    default_band_dirs = {"in": "data/pilot_v8", "mid": "data/ood_len2", "deep": "data/ood_len3"}
++    with tempfile.TemporaryDirectory(prefix="smoke_") as tmp:
++        cmd = [sys.executable, "-u", "_e12_rollout.py", "--root", args.root,
++               "--tag", tag, "--rule", args.rule, "--view", args.view,
++               "--bands", args.bands, "--limit", str(args.limit),
++               "--device", args.device, "--out-dir", tmp]
++        if args.data_dir:
++            cmd += ["--data-dir", args.data_dir]
++        print("[smoke] run:", " ".join(cmd[-8:]), flush=True)
++        p = subprocess.run(cmd, capture_output=True, text=True)
++        out = p.stdout + p.stderr
++        ok = (p.returncode == 0)
+ 
+-    # (b) 视角生效
+-    if args.view and args.view != "nl":
+-        seen = out.count(f"view={args.view} OK")
+-        want_n = len([b for b in args.bands.split(",") if b])
+-        v_ok = seen == want_n
+-        print(f"[smoke] (b) view OK 打印 {seen}/{want_n} 次 -> {'OK' if v_ok else 'FAIL'}")
+-        ok &= v_ok
+-    else:
+-        print("[smoke] (b) view=nl,跳过")
++        # (b) 视角生效
++        if args.view and args.view != "nl":
++            seen = out.count(f"view={args.view} OK")
++            want_n = len([b for b in args.bands.split(",") if b])
++            v_ok = seen == want_n
++            print(f"[smoke] (b) view OK 打印 {seen}/{want_n} 次 -> {'OK' if v_ok else 'FAIL'}")
++            ok &= v_ok
++        else:
++            print("[smoke] (b) view=nl,跳过")
+ 
+-    # (a)(c) 逐带检查产出
+-    recs_by_sid = {}
+-    if args.data_dir:
+-        for l in open(os.path.join(args.data_dir, "samples.jsonl"), encoding="utf-8"):
+-            r = json.loads(l)
+-            recs_by_sid[r["sample_id"]] = r
+-    for band in [b for b in args.bands.split(",") if b]:
+-        f = os.path.join(tmp, f"e12_{tag}_{band}.json")
+-        if not os.path.isfile(f):
+-            print(f"[smoke] (a) {band}: 无产出 -> FAIL"); ok = False; continue
+-        d = json.load(open(f, encoding="utf-8"))
+-        n = len(d["free"])
+-        a_ok = (n == args.limit)
+-        print(f"[smoke] (a) {band}: free {n} (期望 {args.limit}) -> {'OK' if a_ok else 'FAIL'}")
+-        ok &= a_ok
+-        # (c) 第 1 题:该题 rows 行数 == 该题步数;动作合法
+-        if not d["free"]:
+-            print(f"[smoke] (c) {band}: free 为空 -> FAIL"); ok = False; continue
+-        sid0, steps0 = d["free"][0][0], d["free"][0][1]
+-        rows0 = [r for r in d["rows"] if r[0] == sid0]
+-        c1 = (len(rows0) == steps0)
+-        env = None
+-        if sid0 in recs_by_sid:
+-            env = T1Env(recs_by_sid[sid0]["params"])
+-        legal_ok = True
+-        if env is not None:
+-            for r in rows0:
+-                st = tuple(r[4])
+-                if r[5] not in env.legal((st[0], st[1], st[2])):
++        # (a)(c) 逐带检查产出
++        def _load_recs(ddir):
++            m = {}
++            fp = os.path.join(ddir, "samples.jsonl") if ddir else ""
++            if fp and os.path.isfile(fp):
++                with open(fp, encoding="utf-8") as fh:
++                    for l in fh:
++                        r = json.loads(l)
++                        m[r["sample_id"]] = r
++            return m
++
++        base_recs = _load_recs(args.data_dir) if args.data_dir else {}
++        for band in [b for b in args.bands.split(",") if b]:
++            f = os.path.join(tmp, f"e12_{tag}_{band}.json")
++            if not os.path.isfile(f):
++                print(f"[smoke] (a) {band}: 无产出 -> FAIL"); ok = False; continue
++            with open(f, encoding="utf-8") as fh:
++                d = json.load(fh)
++            n = len(d["free"])
++            a_ok = (n == args.limit)
++            print(f"[smoke] (a) {band}: free {n} (期望 {args.limit}) -> {'OK' if a_ok else 'FAIL'}")
++            ok &= a_ok
++            # (c) 检查全部 free 样本:每题 rows 行数 == 该题步数;所有动作合法(不可静默跳过)
++            if not d["free"]:
++                print(f"[smoke] (c) {band}: free 为空 -> FAIL"); ok = False; continue
++            recs_by_sid = base_recs or _load_recs(d.get("data_dir") or default_band_dirs.get(band))
++            c1 = True
++            legal_ok = True
++            checked = 0
++            for sid_i, steps_i, _ in d["free"]:
++                rows_i = [r for r in d["rows"] if r[0] == sid_i]
++                if len(rows_i) != steps_i or steps_i <= 0:
++                    c1 = False
++                if sid_i not in recs_by_sid:
+                     legal_ok = False
+-                    break
+-        print(f"[smoke] (c) {band}: 第1题 {sid0} rows {len(rows0)} vs 步数 {steps0} -> "
+-              f"{'OK' if c1 else 'FAIL'}; 动作合法 {'OK' if legal_ok else 'FAIL'}")
+-        ok &= c1 and legal_ok
++                    continue
++                env = T1Env(recs_by_sid[sid_i]["params"])
++                for r in rows_i:
++                    checked += 1
++                    st = tuple(r[4])
++                    if r[5] not in env.legal((st[0], st[1], st[2])):
++                        legal_ok = False
++                        break
++            if checked == 0:
++                legal_ok = False
++            print(f"[smoke] (c) {band}: 检查 {len(d['free'])} 题 {checked} 步 -> "
++                  f"步数匹配 {'OK' if c1 else 'FAIL'}; 动作合法 {'OK' if legal_ok else 'FAIL'}")
++            ok &= c1 and legal_ok
+ 
+     print(f"[smoke] 结论: {'PASS(放行)' if ok else 'FAIL(拦住)'}")
+     if not ok:
+diff --git a/harpll/audits.py b/harpll/audits.py
+--- a/harpll/audits.py	2026-12-15 07:27:11.434697559 +0000
++++ b/harpll/audits.py	2026-12-15 07:47:18.702311103 +0000
+@@ -107,7 +107,8 @@
+     if train_tpls & comp_tpls:
+         a3_bad.append({"kind": "template_overlap", "tpls": sorted(train_tpls & comp_tpls)})
+     train_hashes = {(s["family"], s["struct_id"]["param_hash"]) for s in train}
+-    for other in ("iid_val", "iid_test", "ood_comp", "ood_len", "ood_domain",
++    for other in ("iid_val", "iid_test", "ood_comp", "ood_len",
++                  "ood_len2", "ood_len3", "ood_len4", "ood_domain",
+                   "counterfactual"):
+         # ood_style 豁免: 其设计即"同 param_hash 换风格"（规范 §5.2）,
+         # 孪生配对由 A3b 单独把关
+@@ -149,8 +150,9 @@
+     gate("A4_near_dup_info", True, info)
+ 
+     # A5 注册表原语约束
+-    gate("A5_comp_primitives_trained", True,
+-         {"violations": registry.check_a5()})
++    a5_viol = registry.check_a5()
++    gate("A5_comp_primitives_trained", not a5_viol,
++         {"violations": a5_viol})
+ 
+     # A6 反事实单叶子
+     a6_bad = []
+diff --git a/harpll/chunk_eval.py b/harpll/chunk_eval.py
+--- a/harpll/chunk_eval.py	2026-12-15 07:27:02.959700286 +0000
++++ b/harpll/chunk_eval.py	2026-12-15 07:47:18.683311110 +0000
+@@ -41,14 +41,8 @@
+ 
+ 
+ def state_text_chunk(rec, path, chunk):
+-    """在 state_text 基础上,每 chunk 步插入 `[重规划]` 提示行。
+-
+-    只在 path 长度是 chunk 的倍数时插入,且不在最后一行后插。
+-    """
+-    txt = state_text(rec, path)
+-    if not path or len(path) % chunk != 0:
+-        return txt
+-    return txt + "[重规划] 当前位置已更新,请重新判断下一步方向。\n"
++    """在 state_text 基础上,每 chunk 步插入 `[重规划]` 提示行(保留历史全部重规划行)。"""
++    return state_text(rec, path, chunk=chunk)
+ 
+ 
+ def eval_chunked(model, tok, aid, pool, device, chunk=5):
+@@ -86,7 +80,8 @@
+             pv = {a: float(p4[b, k]) for k, a in enumerate(ACTIONS)}
+             top = max(legal, key=lambda a: pv[a])
+             import math
+-            ents.append(-sum(pv[a] * math.log(pv[a] + 1e-12) for a in legal))
++            z = sum(pv[a] for a in legal) + 1e-12
++            ents.append(-sum((pv[a] / z) * math.log(max(pv[a] / z, 1e-12)) for a in legal))
+             dcur = e.bfs(s)
+             opt = 0
+             if dcur is not None:
+@@ -132,7 +127,8 @@
+            "rows": []}
+     for split, data in SPECS:
+         path = os.path.join(data, "samples.jsonl")
+-        recs = [json.loads(l) for l in open(path, encoding="utf-8")]
++        with open(path, encoding="utf-8") as f:
++            recs = [json.loads(l) for l in f]
+         pool = [r for r in recs
+                 if r["split_role"] == split and r["family"] == "T1"]
+         if not pool:
+@@ -143,8 +139,8 @@
+         out["rows"].append(r)
+         print(f"[chunk] {split}: {r}", flush=True)
+     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+-    json.dump(out, open(args.out, "w", encoding="utf-8"),
+-              ensure_ascii=False, indent=1)
++    with open(args.out, "w", encoding="utf-8") as f:
++        json.dump(out, f, ensure_ascii=False, indent=1)
+     print(f"[chunk] saved {args.out}", flush=True)
+ 
+ 
+diff --git a/harpll/derail_probe.py b/harpll/derail_probe.py
+--- a/harpll/derail_probe.py	2026-12-15 07:23:19.731771661 +0000
++++ b/harpll/derail_probe.py	2026-12-15 07:47:18.678311111 +0000
+@@ -41,18 +41,16 @@
+     # 落点相邻障碍数
+     adj_obs = sum(1 for a2 in ACTIONS
+                   if (nr + DMAP[a2][0], nc + DMAP[a2][1]) in env.obs)
+-    # 是否门相关状态
++    # 是否门相关状态(使用 env.step(s, act) 正确更新落点后的开关状态)
+     gate = int(bool(env.gate))
+-    on_switch = int(bool(env.gate) and (r, c) == env.sw)
+-    # 该步是"转弯"还是"直行":看落点之后保距方向与本次方向是否一致
+-    turn = None
+-    try:
+-        nxt = [a2 for a2 in env.legal((nr, nc, hs or on_switch))
+-               if (lambda d2: d2 is not None and d2 == env.bfs((nr, nc, hs)) - 1)
+-               (env.bfs(env.step((nr, nc, hs or on_switch), a2)))]
+-        turn = int(bool(nxt) and act not in nxt)
+-    except Exception:
++    s2 = env.step(s, act)
++    # 该步是"转弯"还是"直行":看落点 s2 之后保距方向与本次方向是否一致
++    d_s2 = env.bfs(s2)
++    if d_s2 is None:
+         turn = None
++    else:
++        nxt = [a2 for a2 in env.legal(s2) if env.bfs(env.step(s2, a2)) == d_s2 - 1]
++        turn = int(bool(nxt) and act not in nxt)
+     return {"free": free, "edge": edge, "adj_obs": adj_obs,
+             "gate": gate, "turn": turn}
+ 
+@@ -212,9 +210,6 @@
+ 
+     # --- 分步型 + 分冲突类型 ---
+     for nk, tag in [(1, "forced"), (None, "choice")]:
+-        def sel_ok(r, nk=nk):
+-            return onpath(r) and ((r["n_keep"] == 1) if nk == 1
+-                                  else (r["n_keep"] > 1))
+         # on-path 步 + 该题脱轨步(若是这一类)
+         def sel_all(r, nk=nk):
+             if not (is_first_err(r) or onpath(r)):
+@@ -236,14 +231,15 @@
+         "non", lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1
+         and r.get("conflict") in ("detour", "plain"))
+ 
+-    # --- 冲突步内:选错时有多少是"选了曼哈顿递减动作" ---
+-    cerr = [r for r in rows if r["n_keep"] == 1 and not r["ok"]
++    # --- 冲突步内(仅限 on-path + 首次脱轨步):选错时有多少是"选了曼哈顿递减动作" ---
++    cerr = [r for r in rows if (is_first_err(r) or onpath(r))
++            and r["n_keep"] == 1 and not r["ok"]
+             and r.get("conflict") in ("conflict", "conflict_multi")]
+     out["conflict_err_total"] = len(cerr)
+     out["conflict_err_chose_man_dec"] = sum(
+         1 for r in cerr if r.get("wrong_is_man_dec"))
+ 
+-    # --- p_keep 分布(冲突步 vs 非冲突步),供"覆盖 vs 回退"判别 ---
++    # --- p_keep 分布(仅限 on-path + 首次脱轨步),供"覆盖 vs 回退"判别 ---
+     def pstats(sel):
+         v = sorted(r["p_keep"] for r in rows if sel(r))
+         if not v:
+@@ -255,10 +251,10 @@
+                 "lt_0.10": sum(1 for x in v if x < 0.10),
+                 "lt_0.30": sum(1 for x in v if x < 0.30)}
+     out["p_keep_conflict_err"] = pstats(
+-        lambda r: r["n_keep"] == 1 and not r["ok"]
++        lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1 and not r["ok"]
+         and r.get("conflict") in ("conflict", "conflict_multi"))
+     out["p_keep_conflict_ok"] = pstats(
+-        lambda r: r["n_keep"] == 1 and r["ok"]
++        lambda r: (is_first_err(r) or onpath(r)) and r["n_keep"] == 1 and r["ok"]
+         and r.get("conflict") in ("conflict", "conflict_multi"))
+     return out
+ 
+@@ -335,8 +331,8 @@
+     ap.add_argument("--out", required=True)
+     args = ap.parse_args()
+ 
+-    recs = [json.loads(l) for l in
+-            open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     pool = [r for r in recs
+             if r["split_role"] == args.split and r["family"] == "T1"]
+     if args.limit:
+diff --git a/harpll/expand_rank.py b/harpll/expand_rank.py
+--- a/harpll/expand_rank.py	2026-12-15 07:27:02.623700393 +0000
++++ b/harpll/expand_rank.py	2026-12-15 07:47:18.717311099 +0000
+@@ -35,14 +35,17 @@
+             b = sd[kb]
+             assert b.shape[1] == r_src, (k, b.shape)
+             extra = r_out - r_src
+-            a_new = torch.randn(extra, v.shape[1], generator=gen) * 0.01
+-            b_new = torch.zeros(b.shape[0], extra)
++            a_new = (torch.randn(extra, v.shape[1], generator=gen) * 0.01).to(v.dtype)
++            b_new = torch.zeros(b.shape[0], extra, dtype=b.dtype)
+             out[k] = torch.cat([v, a_new], 0).contiguous()
+             out[kb] = torch.cat([b, b_new], 1).contiguous()
+             n_pairs += 1
+         elif k in out:
+             continue  # 已由 .A 分支成对写出
+-        elif not k.endswith(".B"):
++        elif k.endswith(".B"):
++            if (k[:-2] + ".A") not in sd:
++                raise KeyError(f"孤立的 LoRA B 权重(缺少配对 .A): {k}")
++        else:
+             out[k] = v
+     return out, n_pairs
+ 
+diff --git a/harpll/frontier.py b/harpll/frontier.py
+--- a/harpll/frontier.py	2026-12-15 07:23:19.840771628 +0000
++++ b/harpll/frontier.py	2026-12-15 07:48:37.624285801 +0000
+@@ -154,13 +154,22 @@
+     ds = sorted(layers)
+     truncated = False
+     if max_layers > 0 and max_layers < len(ds):
+-        # **截断必须保住起点所在的层**(2026-12-04 修):
+-        # 初版 `ds[:max_layers]` 从终点那侧切,留下第 0..7 层。
+-        # 但深带 topt 中位 42 步,起点在第 42 层 ⇒ **起点完全不在表里**,
+-        # 模型看到的全是脚下 34 步之外的格子。实测覆盖率:训练集 48%,深带 0%。
+-        # 现改为:保留第 0 层(终点,给方向)+ 靠近起点的最后 max_layers-1 层
+-        # (给脚下)。起点因此恒在表中。
+-        ds = ds[:1] + ds[-(max_layers - 1):] if max_layers > 1 else ds[:1]
++        # **截断必须保住起点所在的层**: 锚定 d_start, 避免死胡同层更深时把起点层切掉
++        if max_layers == 1:
++            ds = ds[:1]
++        else:
++            d_start = best.get((s0[0], s0[1]), (None, None))[0]
++            if d_start is not None and d_start in ds:
++                idx_s = ds.index(d_start)
++                tail_n = max_layers - 1
++                lo_i = max(1, idx_s - tail_n + 1)
++                hi_i = lo_i + tail_n
++                if hi_i > len(ds):
++                    hi_i = len(ds)
++                    lo_i = max(1, hi_i - tail_n)
++                ds = ds[:1] + ds[lo_i:hi_i]
++            else:
++                ds = ds[:1] + ds[-(max_layers - 1):]
+         truncated = True
+     for d in ds:
+         items = " ".join(f"({r},{c})" + ("*" if hs else "")
+diff --git a/harpll/gen_ctrl.py b/harpll/gen_ctrl.py
+--- a/harpll/gen_ctrl.py	2026-12-15 07:26:47.201705311 +0000
++++ b/harpll/gen_ctrl.py	2026-12-15 07:47:18.722311097 +0000
+@@ -82,7 +82,8 @@
+     records = base + new_recs
+     train = [r for r in records if r["split_role"] == "train"]
+     t1 = [r for r in train if r["family"] == "T1"]
+-    print(f"[train] {len(base) - 491} + {len(new_recs)} = {len(train)}")
++    n_base_train = sum(1 for r in base if r["split_role"] == "train")
++    print(f"[train] {n_base_train} + {len(new_recs)} = {len(train)}")
+     print("[T1 path hist]", dict(sorted(Counter(
+         len(r["answer"]["actions"]) for r in t1).items())))
+ 
+@@ -112,8 +113,8 @@
+                     "但不加绕行(原始 train_long_t1 桶)。用于隔离长度混杂。"),
+         "note": "与 data/pilot_v8d 唯一的差异 = 绕行步数",
+     }
+-    json.dump(manifest, open(os.path.join(args.out, "manifest.json"), "w",
+-                             encoding="utf-8"), ensure_ascii=False, indent=2)
++    with open(os.path.join(args.out, "manifest.json"), "w", encoding="utf-8") as f:
++        json.dump(manifest, f, ensure_ascii=False, indent=2)
+     print(f"[done] {args.out} md5={out_md5}")
+ 
+ 
+diff --git a/harpll/gen_d4_aug.py b/harpll/gen_d4_aug.py
+--- a/harpll/gen_d4_aug.py	2026-12-15 07:35:31.416537690 +0000
++++ b/harpll/gen_d4_aug.py	2026-12-15 07:48:37.624285801 +0000
+@@ -129,10 +129,11 @@
+                     help="不抽恒等变换(默认抽;不抽会把右下象限饿死到 5%)")
+     args = ap.parse_args()
+ 
+-    rng = random.Random(args.seed)
+-    recs = [json.loads(l) for l in open(os.path.join(args.src, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(args.src, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     os.makedirs(args.out, exist_ok=True)
+     out, skipped, styles = [], 0, {}
++    t1_idx = 0
+     for rec in recs:
+         # 只增广训练角色的 T1 题;验证/评测角色与其他题族原样输出
+         if rec.get("family") != "T1" or rec.get("split_role") != "train":
+@@ -153,7 +154,8 @@
+             if args.no_id:
+                 names = [n for n in names if n != "id"]
+             k = max(1, args.per)
+-            off = len(out)
++            off = t1_idx
++            t1_idx += 1
+             picks = [(n, f, a) for n, f, a in TRANSFORMS
+                      if n in {names[(off + i) % len(names)] for i in range(k)}]
+         for name, fmap, amap in picks:
+@@ -163,11 +165,6 @@
+                 if skipped <= 5:
+                     print(f"[d4] skip {rec['sample_id']} {err}")
+                 continue
+-            if err:
+-                if skipped <= 5:
+-                    print(f"[d4] skip {rec['sample_id']} {err}")
+-                skipped += 1
+-                continue
+             out.append(new)
+ 
+     with open(os.path.join(args.out, "samples.jsonl"), "w", encoding="utf-8") as f:
+diff --git a/harpll/gen_dagger_sft.py b/harpll/gen_dagger_sft.py
+--- a/harpll/gen_dagger_sft.py	2026-12-15 07:27:03.306700175 +0000
++++ b/harpll/gen_dagger_sft.py	2026-12-15 07:47:18.724311096 +0000
+@@ -80,6 +80,8 @@
+         "source_topt": topt,
+         "prefix_len": len(prefix),
+         "state": [state[0], state[1], int(state[2])],
++        "orig_start": src["params"]["start"],
++        "orig_gate": src["params"].get("gate"),
+         "rollout_ok": int(rollout_ok),
+     }
+     return rec
+@@ -90,11 +92,11 @@
+     import torch
+ 
+     torch.manual_seed(args.seed)
+-    rng = random.Random(args.seed)
+     recs = []
+     for d in args.src.split(","):
+         path = os.path.join(d, "samples.jsonl")
+-        rows = [json.loads(l) for l in open(path, encoding="utf-8")]
++        with open(path, encoding="utf-8") as f:
++            rows = [json.loads(l) for l in f]
+         pool = [r for r in rows if r["family"] == "T1"
+                 and r["split_role"] == args.split
+                 and not r["answer"].get("unreachable")]
+diff --git a/harpll/gen_detour.py b/harpll/gen_detour.py
+--- a/harpll/gen_detour.py	2026-12-15 07:27:03.456700125 +0000
++++ b/harpll/gen_detour.py	2026-12-15 07:47:18.720311098 +0000
+@@ -151,7 +151,8 @@
+     records = base + new_recs
+     train = [r for r in records if r["split_role"] == "train"]
+     t1 = [r for r in train if r["family"] == "T1"]
+-    print(f"[train] {len(base) - 491} + {len(new_recs)} = {len(train)}")
++    n_base_train = sum(1 for r in base if r["split_role"] == "train")
++    print(f"[train] {n_base_train} + {len(new_recs)} = {len(train)}")
+     print("[T1 path hist]", dict(sorted(Counter(
+         len(r["answer"]["actions"]) for r in t1).items())))
+ 
+diff --git a/harpll/gen_long_train.py b/harpll/gen_long_train.py
+--- a/harpll/gen_long_train.py	2026-12-15 07:23:20.642771366 +0000
++++ b/harpll/gen_long_train.py	2026-12-15 07:48:37.627285800 +0000
+@@ -76,10 +76,11 @@
+                     help="sample_id 前缀,便于区分训练集与评测集")
+     args = ap.parse_args()
+ 
++    buckets = {k: dict(v) for k, v in BIG_BUCKETS.items()}
+     if args.hi >= 51:
+         # 51-65 步需要更大网格:原 16-24 网格的曼哈顿上界约 46,物理上到不了。
+         # 换成 24-30 网格(与 ood_len4 外推目标一致)。
+-        BIG_BUCKETS.update({
++        buckets.update({
+             "T1-corridor-01": {"grid": [24, 30], "goal_man": [20, 40],
+                                "detour": [2, 20], "n_obs": [30, 60], "kmax": 9},
+             "T1-rooms-01": {"grid": [22, 30], "goal_man": [20, 40],
+@@ -91,17 +92,17 @@
+     if args.detour_min > 0:
+         # 高绕行模式(2026-12-04):rooms 在 16-22 网格上 detour>=8 且 36-50 步
+         # 只有 1.6% 命中率,几乎造不出来。换 20-26 网格 -> 46%。
+-        BIG_BUCKETS.update({
+-            "T1-rooms-01": {"grid": [17, 22], "goal_man": [20, 45],
++        buckets.update({
++            "T1-rooms-01": {"grid": [20, 26], "goal_man": [20, 45],
+                             "detour": [6, 20], "n_obs": [20, 45], "kmax": 6},
+-            "T1-corridor-01": {"grid": [17, 22], "goal_man": [20, 45],
++            "T1-corridor-01": {"grid": [20, 26], "goal_man": [20, 45],
+                                "detour": [6, 20], "n_obs": [24, 55], "kmax": 7},
+         })
+         # 只造 rooms/corridor(高绕行的两个模板;gate 的 detour 本来就小)
+         tids = ["T1-rooms-01", "T1-corridor-01"]
+         print("[genlong] 高绕行模式:20-26 网格, rooms+corridor", flush=True)
+     else:
+-        tids = list(BIG_BUCKETS)
++        tids = list(buckets)
+ 
+     if args.big_short:
+         # 大网格(16-24)上曼哈顿距离本身就 ≥12,设 5 会让生成器空转。
+@@ -114,12 +115,11 @@
+ 
+     recs = []
+     tries = 0
+-    per = args.n // len(tids) + 1
+     while len(recs) < args.n and tries < 600000:
+         tries += 1
+         tid = tids[len(recs) % len(tids)]
+         try:
+-            out = t1_path.gen(tid, rng, BIG_BUCKETS[tid])
++            out = t1_path.gen(tid, rng, buckets[tid])
+         except Exception:
+             continue
+         L = out["complexity"]["path_len"]
+@@ -162,13 +162,14 @@
+         for r in recs:
+             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+ 
+-    lens = sorted(r["complexity"]["path_len"] for r in recs)
+-    hs = sorted(r["params"]["h"] for r in recs)
+     print(f"[genlong] wrote {len(recs)} -> {args.out}", flush=True)
+-    print(f"[genlong] path_len min={lens[0]} med={lens[len(lens)//2]} "
+-          f"max={lens[-1]}", flush=True)
+-    print(f"[genlong] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
+-          flush=True)
++    if recs:
++        lens = sorted(r["complexity"]["path_len"] for r in recs)
++        hs = sorted(r["params"]["h"] for r in recs)
++        print(f"[genlong] path_len min={lens[0]} med={lens[len(lens)//2]} "
++              f"max={lens[-1]}", flush=True)
++        print(f"[genlong] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
++              flush=True)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/harpll/gen_mid_train.py b/harpll/gen_mid_train.py
+--- a/harpll/gen_mid_train.py	2026-12-15 07:23:21.096771227 +0000
++++ b/harpll/gen_mid_train.py	2026-12-15 07:47:18.712311100 +0000
+@@ -62,7 +62,7 @@
+     ap.add_argument("--n", type=int, default=900)
+     ap.add_argument("--lo", type=int, default=16)
+     ap.add_argument("--hi", type=int, default=29)
+-    ap.add_argument("--dedup", default="data/pilot_v8,data/long_train,data/ood_len3")
++    ap.add_argument("--dedup", default="data/pilot_v8,data/long_train,data/ood_len2,data/ood_len3")
+     ap.add_argument("--seed", type=int, default=20261204)
+     ap.add_argument("--split", default="train")
+     ap.add_argument("--id-prefix", default="T1-MD")
+@@ -109,13 +109,14 @@
+         for r in recs:
+             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+ 
+-    lens = sorted(r["complexity"]["path_len"] for r in recs)
+-    hs = sorted(r["params"]["h"] for r in recs)
+     print(f"[genmid] wrote {len(recs)} -> {args.out}", flush=True)
+-    print(f"[genmid] path_len min={lens[0]} med={lens[len(lens)//2]} "
+-          f"max={lens[-1]}", flush=True)
+-    print(f"[genmid] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
+-          flush=True)
++    if recs:
++        lens = sorted(r["complexity"]["path_len"] for r in recs)
++        hs = sorted(r["params"]["h"] for r in recs)
++        print(f"[genmid] path_len min={lens[0]} med={lens[len(lens)//2]} "
++              f"max={lens[-1]}", flush=True)
++        print(f"[genmid] grid_h  min={hs[0]} med={hs[len(hs)//2]} max={hs[-1]}",
++              flush=True)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/harpll/len_probe.py b/harpll/len_probe.py
+--- a/harpll/len_probe.py	2026-12-15 07:26:46.566705521 +0000
++++ b/harpll/len_probe.py	2026-12-15 07:47:18.718311098 +0000
+@@ -56,14 +56,15 @@
+         active = batch
+         if not batch:
+             break
+-        texts, tlens = [], []
++        texts, tlens, orig_tlens = [], [], []
+         for i in batch:
+             txt = state_text(pool[i], paths[i]) + f"第{len(paths[i]) + 1}步: "
+             ids = tok(txt)["input_ids"]
+-            tlens.append(len(ids))
++            orig_tlens.append(len(ids))
+             if truncate > 0 and len(ids) > truncate:
+                 ids = ids[-truncate:]
+-                txt = tok.decode(ids)
++                txt = tok.decode(ids, skip_special_tokens=False)
++            tlens.append(len(ids))
+             texts.append(txt)
+         with torch.no_grad():
+             lg = batch_logits(model, tok, texts, device)
+@@ -80,6 +81,7 @@
+             rows.append({"sid": pool[i]["sample_id"],
+                          "step": len(paths[i]) + 1,
+                          "tok_len": tlens[b],
++                         "orig_tok_len": orig_tlens[b],
+                          "ok": int(top in keep),
+                          "n_keep": len(keep),
+                          "topt": topts[i]})
+diff --git a/harpll/loopdepth.py b/harpll/loopdepth.py
+--- a/harpll/loopdepth.py	2026-12-15 07:26:46.019705695 +0000
++++ b/harpll/loopdepth.py	2026-12-15 07:47:18.696311105 +0000
+@@ -125,6 +125,8 @@
+     g_init: E11=0.0(零初始化);E11-v2=0.25(Hydrogen Q5 规格)。
+     """
+     lang = text_model(model)
++    if hasattr(lang, "loop_controller"):
++        raise RuntimeError("loop_controller 已安装,禁止重复 install_loop")
+     n = len(lang.layers)
+     if not (0 <= lo < hi <= n):
+         raise ValueError(f"层区间非法:lo={lo} hi={hi} n={n}")
+@@ -139,7 +141,7 @@
+     return ctl
+ 
+ 
+-def load_loop_state(model, sd, verbose=True):
++def load_loop_state(model, sd, verbose=True, strict=True):
+     """把 ckpt 里属于本模型的参数装载进去(LoRA + 门),返回命中数。"""
+     msd = dict(model.named_parameters())
+     hit, miss = 0, []
+@@ -154,14 +156,16 @@
+         print(f"[loop] 装载 {hit}/{len(sd)};缺 {len(miss)} 个键", flush=True)
+         if miss:
+             print(f"[loop] 例: {miss[:3]}", flush=True)
++    if strict and miss:
++        raise RuntimeError(f"[loop] 缺失 {len(miss)} 个参数键: {miss[:5]}")
+     return hit
+ 
+ 
+ # ---------------- G0 门禁 ----------------
+ 
+ def _g0_texts(data_dir, n):
+-    recs = [json.loads(l) for l in
+-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     pool = [r for r in recs if r.get("family") == "T1"]
+     out = []
+     for r in pool[:n]:
+diff --git a/harpll/o1_cot.py b/harpll/o1_cot.py
+--- a/harpll/o1_cot.py	2026-12-15 07:21:31.000793088 +0000
++++ b/harpll/o1_cot.py	2026-12-15 07:48:37.630285799 +0000
+@@ -154,11 +154,15 @@
+         dagger = bool(fmt == "cot" and r.get("dagger_prefix"))
+         assert not (rel and dagger), "rel 格式暂不支持 dagger_prefix 记录"
+         if view is not None:
+-            # 该样本没有这个视角时**回退到 nl**,而不是跳过。
+-            # 理由(2026-12-03):S3 的 nl_frontier 只对 T1 生成;若直接 `continue`,
+-            # T2/T4 的 1668 行会被丢掉,A 臂训练量只剩 1500 行(v8 是 3168),
+-            # 与对照臂不可比。回退到 nl 保证两臂数据量一致。
+-            v = view if view in r["views"] else "nl"
++            # 对 T1 显式指定视角时禁止静默回退到 nl; T2/T4 等非 T1 题族若无该视角可回退 nl 保持训练量一致
++            if view in r["views"]:
++                v = view
++            elif r.get("family") == "T1":
++                raise KeyError(
++                    f"T1 样本 {r.get('sample_id')!r} 缺少显式指定的视角 {view!r}"
++                )
++            else:
++                v = "nl"
+         else:
+             v = "nl" if dagger else rng.choice(VIEWS)
+         head = r["views"][v]
+diff --git a/harpll/o1_gate2.py b/harpll/o1_gate2.py
+--- a/harpll/o1_gate2.py	2026-12-15 07:23:29.389768576 +0000
++++ b/harpll/o1_gate2.py	2026-12-15 07:47:18.692311107 +0000
+@@ -30,8 +30,7 @@
+ from . import curriculum as curr
+ from .vk_pilot import VIEWS
+ 
+-HF_DIR = os.environ.get("HARP_HF_DIR",
+-                        r"C:\Users\fdy10\Downloads\LLM\Qwen3.5-0.8B-hf")
++HF_DIR = os.environ.get("HARP_HF_DIR", "")
+ R, ALPHA = 16, 32.0
+ 
+ 
+@@ -107,15 +106,17 @@
+ def batch_rows(rows, tok, bs):
+     """右 PAD 批。返回 ids/att/mask(答案区 CE 掩码,列=T-1 内)。"""
+     T = max(len(r[0]) for r in rows)
+-    pad = tok.eos_token_id
+-    ids = torch.zeros(len(rows), T, dtype=torch.long)
++    pad = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
++    ids = torch.full((len(rows), T), pad, dtype=torch.long)
+     att = torch.zeros(len(rows), T, dtype=torch.long)
+     m = torch.zeros(len(rows), T - 1)
+     for i, (seq, n_ans, _, _) in enumerate(rows):
+         L = len(seq)
+         ids[i, :L] = torch.tensor(seq)
+         att[i, :L] = 1
+-        m[i, L - 1 - n_ans:L - 1] = 1.0
++        n_eff = max(0, min(n_ans, L - 1))
++        if n_eff > 0:
++            m[i, L - 1 - n_eff:L - 1] = 1.0
+     return ids, att, m
+ 
+ 
+@@ -132,6 +133,7 @@
+     for i0 in range(0, len(rows), bs):
+         chunk = rows[i0:i0 + bs]
+         ids, att, m = batch_rows(chunk, tok, bs)
++        ids, att, m = ids.to(device), att.to(device), m.to(device)
+         out = model(input_ids=ids, attention_mask=att)
+         lg = out.logits[:, :-1, :]
+         tg = ids[:, 1:]
+@@ -165,7 +167,7 @@
+     for r in ood:
+         ids = tok(r["views"]["nl"] + ANS_MARK)["input_ids"]
+         for _ in range(max_new):
+-            out = model(input_ids=torch.tensor([ids]))
++            out = model(input_ids=torch.tensor([ids], device=device))
+             nxt = int(out.logits[0, -1].argmax())
+             if nxt == eos:
+                 break
+diff --git a/harpll/offpath_probe.py b/harpll/offpath_probe.py
+--- a/harpll/offpath_probe.py	2026-12-15 07:23:32.847767470 +0000
++++ b/harpll/offpath_probe.py	2026-12-15 07:47:18.681311110 +0000
+@@ -73,24 +73,9 @@
+         topt = env.bfs(s)
+         if topt is None:
+             continue
+-        # gold 路径上的绕行步集合(按步序号)
+-        pr = rec["params"]
+-        acts, _ = canonical_path({"w": pr["w"], "h": pr["h"],
+-                                  "start": pr["start"], "goal": pr["goal"],
+-                                  "obstacles": sorted(pr["obstacles"]),
+-                                  "gate": pr["gate"]})
+-        gold_det = set()
+-        if acts:
+-            ss = env.init_state()
+-            for i, a in enumerate(acts, 1):
+-                keep = keep_actions(env, ss)
+-                if len(keep) == 1 and \
+-                        _man(env, env.step(ss, keep[0])) > _man(env, ss):
+-                    gold_det.add(i)
+-                ss = env.step(ss, a)
+-
+         path = []
+         first_off = None
++        first_off_det = None
+         for _t in range(topt + 8):
+             if env.is_goal(s):
+                 break
+@@ -108,26 +93,27 @@
+             keep = keep_actions(env, s)
+             ok = int(top in keep)
+             in_gold = on_gold(env, s, topt, step - 1)
+-            if not in_gold and first_off is None:
+-                first_off = step - 1        # 在第 step-1 步之后偏离
++            is_det = int(len(keep) == 1 and _man(env, env.step(s, keep[0])) > _man(env, s))
+ 
+             rows.append({
+                 "sid": rec["sample_id"], "step": step,
+                 "on_gold": int(in_gold),
+                 "n_keep": len(keep), "ok": ok,
+-                "is_detour": int(step in gold_det),
++                "is_detour": is_det,
+                 "p_top": round(pv[top], 4),
+             })
+             s = env.step(s, top)
+             path.append((top, s))
++            if first_off is None and not on_gold(env, s, topt, step):
++                first_off = step
++                first_off_det = is_det
+ 
+         per.append({
+             "sid": rec["sample_id"], "topt": topt,
+             "n_steps": len(path),
+             "success": int(env.is_goal(s) and len(path) == topt),
+             "first_off_step": first_off,
+-            "first_off_is_detour": (int(first_off in gold_det)
+-                                    if first_off is not None else None),
++            "first_off_is_detour": first_off_det,
+         })
+     return rows, per
+ 
+@@ -175,8 +161,8 @@
+     ap.add_argument("--out", required=True)
+     args = ap.parse_args()
+ 
+-    recs = [json.loads(l) for l in
+-            open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(args.data, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     pool = [r for r in recs
+             if r["split_role"] == args.split and r["family"] == "T1"]
+     if args.limit:
+diff --git a/harpll/passk_legal.py b/harpll/passk_legal.py
+--- a/harpll/passk_legal.py	2026-12-15 07:26:46.947705397 +0000
++++ b/harpll/passk_legal.py	2026-12-15 07:47:18.685311109 +0000
+@@ -29,8 +29,6 @@
+                        ACTIONS)
+ from .train_t3_grpo import batch_logits, idx4_tensor
+ from .passk import pass_at_k, KS
+-from . import pilot as cpu_pilot
+-from .o1_cot import _mk_prompt
+ 
+ 
+ def sample_legal(model, tok, aid, rec, env, topt, k, device, temp=1.0,
+@@ -72,6 +70,9 @@
+                 ns = env.step(tr["s"], a)
+                 tr["path"].append((a, ns))
+                 tr["s"] = ns
++                if env.is_goal(ns):
++                    tr["done"] = 1
++                    tr["ok"] = int(len(tr["path"]) == topt)
+     return [(tr["ok"], len(tr["path"])) for tr in states]
+ 
+ 
+@@ -140,8 +141,8 @@
+                sum(p["c"] for p in probs) / len(probs), 3),
+            "pass_at_k": curve, "problems": probs}
+     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+-    json.dump(out, open(args.out, "w", encoding="utf-8"),
+-              ensure_ascii=False, indent=1)
++    with open(args.out, "w", encoding="utf-8") as f:
++        json.dump(out, f, ensure_ascii=False, indent=1)
+     print(f"[passk-legal] pass@k = {curve}", flush=True)
+     print(f"[passk-legal] saved {args.out}", flush=True)
+ 
+diff --git a/harpll/reach_probe.py b/harpll/reach_probe.py
+--- a/harpll/reach_probe.py	2026-12-15 07:23:19.990771576 +0000
++++ b/harpll/reach_probe.py	2026-12-15 07:47:18.677311111 +0000
+@@ -45,7 +45,7 @@
+         batch = []
+         for i in active:
+             e, s, L = envs[i], states[i], len(paths[i])
+-            if L >= (topts[i] or 0) + extra or not e.legal(s):
++            if e.is_goal(s) or L >= (topts[i] or 0) + extra or not e.legal(s):
+                 continue
+             batch.append(i)
+         active = batch
+@@ -149,8 +149,8 @@
+     specs = SPECS if args.all_bands else [(args.split, args.data)]
+     res = {"root": args.root, "rows": []}
+     for split, data in specs:
+-        recs = [json.loads(l) for l in
+-                open(os.path.join(data, "samples.jsonl"), encoding="utf-8")]
++        with open(os.path.join(data, "samples.jsonl"), encoding="utf-8") as f:
++            recs = [json.loads(l) for l in f]
+         pool = [r for r in recs
+                 if r["split_role"] == split and r["family"] == "T1"]
+         if not pool:
+@@ -162,8 +162,8 @@
+               flush=True)
+         res["rows"].append(s)
+     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+-    json.dump(res, open(args.out, "w", encoding="utf-8"),
+-              ensure_ascii=False, indent=1)
++    with open(args.out, "w", encoding="utf-8") as f:
++        json.dump(res, f, ensure_ascii=False, indent=1)
+     print(f"[reach] saved {args.out}", flush=True)
+ 
+ 
+diff --git a/harpll/render_grid2d.py b/harpll/render_grid2d.py
+--- a/harpll/render_grid2d.py	2026-12-15 07:26:46.301705605 +0000
++++ b/harpll/render_grid2d.py	2026-12-15 07:48:37.633285798 +0000
+@@ -18,10 +18,9 @@
+ """
+ from __future__ import annotations
+ 
+-import sys
+ import os
+-
+-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++import re
++import sys
+ 
+ WALL = "#"
+ FREE = "."
+@@ -77,6 +76,9 @@
+         glyph_rows.append(toks)
+     h = len(glyph_rows)
+     w = len(glyph_rows[0]) if h else 0
++    for i, r in enumerate(glyph_rows):
++        if len(r) != w:
++            raise ValueError(f"第 {i} 行宽度 {len(r)} != 首行宽度 {w}")
+     obs, start, goal, sw, gc = set(), None, None, None, None
+     for i in range(h):
+         for j in range(w):
+@@ -95,6 +97,17 @@
+                 pass
+             else:
+                 raise ValueError(f"未知字符 {ch!r} @({i},{j})")
++    # 若起点/终点与开关/门重合被 K/X 覆盖, 从 head 中回退解析坐标
++    if start is None:
++        ms = re.search(r"S=\((\d+),(\d+)\)", head)
++        if ms:
++            start = (int(ms.group(1)), int(ms.group(2)))
++    if goal is None:
++        mg = re.search(r"G=\((\d+),(\d+)\)", head)
++        if mg:
++            goal = (int(mg.group(1)), int(mg.group(2)))
++    if start is None or goal is None:
++        raise ValueError(f"网格与头部均缺少起点或终点: start={start}, goal={goal}")
+     gate = None
+     if sw or gc:
+         gate = {"switch": list(sw) if sw else None, "gate_cell": list(gc) if gc else None}
+diff --git a/harpll/sft_align.py b/harpll/sft_align.py
+--- a/harpll/sft_align.py	2026-12-15 07:27:11.770697452 +0000
++++ b/harpll/sft_align.py	2026-12-15 07:47:18.688311108 +0000
+@@ -87,11 +87,17 @@
+     sd = torch.load(os.path.join(args.init_root, f"seed{args.seed}", "F0",
+                                  "F0_lora.pt"), map_location="cpu")
+     msd = dict(m.named_parameters())
++    hit, miss = 0, []
+     with torch.no_grad():
+         for k, v in sd.items():
+             if k in msd:
+                 msd[k].copy_(v.to(msd[k].dtype))
+-    print(f"[align] {args.init_root} 装载 {len(sd)}", flush=True)
++                hit += 1
++            else:
++                miss.append(k)
++    if hit != len(sd):
++        raise RuntimeError(f"[align] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
++    print(f"[align] {args.init_root} 装载 {hit}/{len(sd)}", flush=True)
+     m.to(device).eval()
+     tok = load_tok()
+     aid = _a_ids(tok)
+@@ -135,48 +141,59 @@
+     head = getattr(m, "lm_head", None) or m.model.embed_tokens
+     t0, log = time.time(), []
+     step = 0
+-    n_steps = args.epochs * len(rows) // 8
+-    rng.shuffle(rows)
++    accum = 8
++    n_steps = max(1, args.epochs * ((len(rows) + accum - 1) // accum))
+     for ep in range(args.epochs):
+-        for i in range(0, len(rows), 8):
+-            use_std = args.mix > 0 and rng.random() < args.mix
++        rng.shuffle(rows)
++        opt.zero_grad()
++        acc = 0
++        acc_loss = 0.0
++        for idx_r, row_item in enumerate(rows):
++            use_std = args.mix > 0 and std_rows and rng.random() < args.mix
+             if use_std:
+                 seq, ncpl, _, _ = std_rows[rng.randrange(len(std_rows))]
+             else:
+-                seq, ncpl, _, _ = rows[(i + rng.randrange(8)) % len(rows)]
++                seq, ncpl, _, _ = row_item
+             if len(seq) < 4:
+                 continue
+             ids = torch.tensor([seq], device=device)
+             h = m.model(input_ids=ids).last_hidden_state
+-            pos = torch.arange(len(seq) - ncpl - 1, len(seq) - 1,
+-                               device=device)
++            start_pos = max(0, len(seq) - ncpl - 1)
++            pos = torch.arange(start_pos, len(seq) - 1, device=device)
++            if len(pos) == 0:
++                continue
+             sel = head(h[0, pos]).float()
+             loss = torch.nn.functional.cross_entropy(sel, ids[0, pos + 1])
+-            loss.backward()
+-            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+-            lr = args.lr * min(1.0, (step + 1) / 20)
+-            for gp in opt.param_groups:
+-                gp["lr"] = lr
+-            opt.step()
+-            opt.zero_grad()
+             if not math.isfinite(float(loss)):
+                 raise RuntimeError(f"NaN@{step}")
+-            step += 1
+-            if step % 20 == 0:
+-                print(f"[align] step{step}/{n_steps} loss="
+-                      f"{float(loss):.4f} ({time.time() - t0:.0f}s)",
+-                      flush=True)
+-                log.append({"step": step, "loss": round(float(loss), 4)})
++            (loss / accum).backward()
++            acc_loss += float(loss.detach())
++            acc += 1
++            if acc >= accum or idx_r == len(rows) - 1:
++                gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
++                lr = args.lr * min(1.0, (step + 1) / 20)
++                for gp in opt.param_groups:
++                    gp["lr"] = lr
++                opt.step()
++                opt.zero_grad()
++                mean_l = acc_loss / max(acc, 1)
++                step += 1
++                acc = 0
++                acc_loss = 0.0
++                if step % 20 == 0:
++                    print(f"[align] step{step}/{n_steps} loss="
++                          f"{mean_l:.4f} ({time.time() - t0:.0f}s)",
++                          flush=True)
++                    log.append({"step": step, "loss": round(mean_l, 4)})
+ 
+     out_dir = os.path.join(args.out_root, f"seed{args.seed}", "F0")
+     os.makedirs(out_dir, exist_ok=True)
+     keep = {k: v.detach().cpu() for k, v in m.named_parameters()
+             if v.requires_grad}
+     torch.save(keep, os.path.join(out_dir, "F0_lora.pt"))
+-    json.dump({"args": vars(args), "n_data": n_ok, "steps": step,
+-               "log": log[-30:]},
+-              open(os.path.join(out_dir, "train_log.json"), "w",
+-                   encoding="utf-8"), ensure_ascii=False, indent=1)
++    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
++        json.dump({"args": vars(args), "n_data": n_ok, "steps": step,
++                   "log": log[-30:]}, f, ensure_ascii=False, indent=1)
+     print(f"[align] saved {out_dir}/F0_lora.pt ({step} steps)", flush=True)
+ 
+ 
+diff --git a/harpll/t1_path.py b/harpll/t1_path.py
+--- a/harpll/t1_path.py	2026-12-15 07:23:30.046768367 +0000
++++ b/harpll/t1_path.py	2026-12-15 07:47:18.704311103 +0000
+@@ -381,7 +381,7 @@
+                    f"方可进入。")
+         nl += " 动作集 A={U,D,L,R}; 求 argmin|path|, s.t. 路径合法。"
+     elif style == "alt_story":
+-        nl = (f"一座 {p['w']} 行 {p['h']} 列的迷宫仓库，叉车停在 "
++        nl = (f"一座 {p['h']} 行 {p['w']} 列的迷宫仓库，叉车停在 "
+               f"({p['start'][0]},{p['start'][1]}) 号货位，要开到 "
+               f"({p['goal'][0]},{p['goal'][1]}) 号货位。")
+         if obs:
+@@ -396,7 +396,7 @@
+     js = json.dumps({"template_id": struct.template_id, "params": p},
+                     ensure_ascii=False, sort_keys=True)
+ 
+-    math = (f"s0={tuple(p['start'])}; s*={tuple(p['goal'])}; "
++    math = (f"W={p['w']}; H={p['h']}; s0={tuple(p['start'])}; s*={tuple(p['goal'])}; "
+             f"O={_cells_zh(obs)}; A={{U,D,L,R}}")
+     if gate:
+         math += (f"; enter({tuple(gate['gate_cell'])}) => "
+diff --git a/harpll/t1_value.py b/harpll/t1_value.py
+--- a/harpll/t1_value.py	2026-12-15 07:21:31.043793076 +0000
++++ b/harpll/t1_value.py	2026-12-15 07:48:37.636285797 +0000
+@@ -127,7 +127,12 @@
+     chunk>0:每 chunk 步插入一行 `[重规划]`(实验 9)。该行**只写当前位置**,
+     不含 BFS 距离/剩余步数,因此不是 oracle 辅助。训练与推理共用本函数 ⇒ 格式一致。"""
+     from .o1_cot import STEPS_MARK
+-    head = rec["views"].get(view) or rec["views"]["nl"]
++    if view and view != "nl":
++        if view not in rec["views"]:
++            raise KeyError(f"view={view!r} missing in sample {rec.get('sample_id')!r}")
++        head = rec["views"][view]
++    else:
++        head = rec["views"]["nl"]
+     head = head + STEPS_MARK
+     if not path:
+         return head
+@@ -173,10 +178,16 @@
+     ckpt = os.path.join(root, f"seed{seed}", cond, f"{cond}_lora.pt")
+     sd = torch.load(ckpt, map_location="cpu")
+     msd = dict(m.named_parameters())
++    hit, miss = 0, []
+     with torch.no_grad():
+         for k, v in sd.items():
+             if k in msd:
+                 msd[k].copy_(v.to(msd[k].dtype))
++                hit += 1
++            else:
++                miss.append(k)
++    if hit != len(sd):
++        raise RuntimeError(f"[load_model] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
+     return m.to(device)
+ 
+ 
+@@ -186,12 +197,17 @@
+     return AutoTokenizer.from_pretrained(HF_DIR)
+ 
+ 
+-@__import__("torch").no_grad()
+ def encode(model, tok, texts, device, batch=8):
+     import torch
+     old = tok.padding_side
+     tok.padding_side = "right"
+     outs = []
++    with torch.no_grad():
++        return _encode_inner(model, tok, texts, device, batch, old, outs)
++
++
++def _encode_inner(model, tok, texts, device, batch, old, outs):
++    import torch
+     try:
+         for i in range(0, len(texts), batch):
+             enc = tok(texts[i:i + batch], padding=True, return_tensors="pt")
+diff --git a/harpll/t3_eval.py b/harpll/t3_eval.py
+--- a/harpll/t3_eval.py	2026-12-15 07:26:46.179705644 +0000
++++ b/harpll/t3_eval.py	2026-12-15 07:48:37.638285796 +0000
+@@ -50,7 +50,8 @@
+            "rel_format": args.rel_format, "rows": []}
+     for split, data in SPECS:
+         path = os.path.join(data, "samples.jsonl")
+-        recs = [json.loads(l) for l in open(path, encoding="utf-8")]
++        with open(path, encoding="utf-8") as f:
++            recs = [json.loads(l) for l in f]
+         pool = [r for r in recs
+                 if r["split_role"] == split and r["family"] == "T1"]
+         r = eval_greedy(m, tok, aid, pool, args.device,
+@@ -61,14 +62,16 @@
+         r["split"] = split
+         if args.passk > 0:
+             r["passk"] = eval_passk(m, tok, aid, pool, args.device,
+-                                    args.passk)
++                                    args.passk, view=args.view,
++                                    rel=args.rel_format, replan=args.chunk,
++                                    frontier_layers=args.frontier_layers)
+             print(f"[t3eval] {split} pass@{args.passk}: {r['passk']}",
+                   flush=True)
+         out["rows"].append(r)
+         print(f"[t3eval] {split}: {r}", flush=True)
+     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+-    json.dump(out, open(args.out, "w", encoding="utf-8"),
+-              ensure_ascii=False, indent=1)
++    with open(args.out, "w", encoding="utf-8") as f:
++        json.dump(out, f, ensure_ascii=False, indent=1)
+     print(f"[t3eval] saved {args.out}", flush=True)
+ 
+ 
+diff --git a/harpll/train_b_sft.py b/harpll/train_b_sft.py
+--- a/harpll/train_b_sft.py	2026-12-15 07:23:20.293771482 +0000
++++ b/harpll/train_b_sft.py	2026-12-15 07:48:37.641285795 +0000
+@@ -65,11 +65,16 @@
+         sd = torch.load(ck, map_location="cpu")
+         msd = dict(m.named_parameters())
+         hit = 0
++        miss = []
+         with torch.no_grad():
+             for k, v in sd.items():
+                 if k in msd:
+                     msd[k].copy_(v.to(msd[k].dtype))
+                     hit += 1
++                else:
++                    miss.append(k)
++        if hit != len(sd):
++            raise RuntimeError(f"[B] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
+         print(f"[B] init {args.init_root} 装载 {hit}/{len(sd)}", flush=True)
+ 
+     tok = load_tok()
+@@ -94,48 +99,58 @@
+     opt = torch.optim.AdamW(params, lr=args.lr)
+     head = getattr(m, "lm_head", None) or m.model.embed_tokens
+     t0, step = time.time(), 0
+-    rng.shuffle(rows)
+     n_batches = (len(rows) + args.micro - 1) // args.micro
+     log = []
+     for ep in range(args.epochs):
+-        for bi in range(n_batches):
+-            if args.mix > 0 and rng.random() < args.mix:
++        rng.shuffle(rows)
++        opt.zero_grad()
++        acc = 0
++        acc_loss = 0.0
++        for idx_r, row_item in enumerate(rows):
++            if args.mix > 0 and std and rng.random() < args.mix:
+                 seq, ncpl, _, _ = std[rng.randrange(len(std))]
+             else:
+-                seq, ncpl, _, _ = rows[(bi * args.micro
+-                                        + rng.randrange(args.micro)) % len(rows)]
++                seq, ncpl, _, _ = row_item
+             if len(seq) < 4:
+                 continue
+             ids = torch.tensor([seq], device=args.device)
+             h = m.model(input_ids=ids).last_hidden_state
+-            pos = torch.arange(len(seq) - ncpl - 1, len(seq) - 1,
+-                               device=args.device)
++            start_pos = max(0, len(seq) - ncpl - 1)
++            pos = torch.arange(start_pos, len(seq) - 1, device=args.device)
++            if len(pos) == 0:
++                continue
+             sel = head(h[0, pos]).float()
+             loss = torch.nn.functional.cross_entropy(sel, ids[0, pos + 1])
+-            loss.backward()
+-            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+-            lr = args.lr * min(1.0, (step + 1) / 20)
+-            for gp in opt.param_groups:
+-                gp["lr"] = lr
+-            opt.step()
+-            opt.zero_grad()
+             if not math.isfinite(float(loss)):
+                 raise RuntimeError(f"NaN@{step}")
+-            step += 1
+-            if step % 50 == 0:
+-                print(f"[B] ep{ep+1} step{step}/{n_batches*args.epochs} "
+-                      f"loss={float(loss):.4f} ({time.time()-t0:.0f}s)",
+-                      flush=True)
+-                log.append({"step": step, "loss": round(float(loss), 4)})
++            (loss / max(1, args.micro)).backward()
++            acc_loss += float(loss.detach())
++            acc += 1
++            if acc >= args.micro or idx_r == len(rows) - 1:
++                gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
++                lr = args.lr * min(1.0, (step + 1) / 20)
++                for gp in opt.param_groups:
++                    gp["lr"] = lr
++                opt.step()
++                opt.zero_grad()
++                mean_l = acc_loss / max(acc, 1)
++                step += 1
++                acc = 0
++                acc_loss = 0.0
++                if step % 50 == 0:
++                    print(f"[B] ep{ep+1} step{step}/{n_batches*args.epochs} "
++                          f"loss={mean_l:.4f} ({time.time()-t0:.0f}s)",
++                          flush=True)
++                    log.append({"step": step, "loss": round(mean_l, 4)})
+ 
+     out = os.path.join(args.out_root, f"seed{args.seed}", "F0")
+     os.makedirs(out, exist_ok=True)
+     keep = {k: v.detach().cpu() for k, v in m.named_parameters()
+             if v.requires_grad}
+     torch.save(keep, os.path.join(out, "F0_lora.pt"))
+-    json.dump({"args": vars(args), "steps": step, "log": log[-40:]},
+-              open(os.path.join(out, "train_log.json"), "w",
+-                   encoding="utf-8"), ensure_ascii=False, indent=1)
++    with open(os.path.join(out, "train_log.json"), "w", encoding="utf-8") as f:
++        json.dump({"args": vars(args), "steps": step, "log": log[-40:]},
++                  f, ensure_ascii=False, indent=1)
+     print(f"[B] saved {out}/F0_lora.pt ({step} steps)", flush=True)
+ 
+ 
+diff --git a/harpll/train_e11_loop.py b/harpll/train_e11_loop.py
+--- a/harpll/train_e11_loop.py	2026-12-15 07:35:31.273537738 +0000
++++ b/harpll/train_e11_loop.py	2026-12-15 07:47:18.690311107 +0000
+@@ -67,7 +67,6 @@
+     torch.manual_seed(args.seed)
+     rng = np.random.default_rng(args.seed)
+     rounds_pool = [int(x) for x in args.rounds.split(",") if x.strip()]
+-    torch.manual_seed(args.seed * 31 + 7)
+     rounds_rng = random.Random(args.seed * 31 + 7)
+ 
+     from transformers import AutoModelForCausalLM
+@@ -186,15 +185,15 @@
+         if done:
+             break
+         sd = {n: p.detach().cpu() for n, p in m.named_parameters()
+-              if p.requires_grad}
++              if n.endswith((".A", ".B")) or "loop_gate" in n or p.requires_grad}
+         torch.save(sd, os.path.join(out_dir, f"{args.cond}_ep{ep+1}.pt"))
+ 
+     sd = {n: p.detach().cpu() for n, p in m.named_parameters()
+-          if p.requires_grad}
++          if n.endswith((".A", ".B")) or "loop_gate" in n or p.requires_grad}
+     torch.save(sd, os.path.join(out_dir, f"{args.cond}_lora.pt"))
+-    json.dump({"args": vars(args), "steps": step, "loop_layers": n_loop,
+-               "log": log}, open(os.path.join(out_dir, "train_log.json"), "w",
+-                                 encoding="utf-8"), ensure_ascii=False, indent=1)
++    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
++        json.dump({"args": vars(args), "steps": step, "loop_layers": n_loop,
++                   "log": log}, f, ensure_ascii=False, indent=1)
+     print(f"[E11:{args.arm}] saved {out_dir}/{args.cond}_lora.pt "
+           f"({step} steps)", flush=True)
+ 
+diff --git a/harpll/train_posjitter.py b/harpll/train_posjitter.py
+--- a/harpll/train_posjitter.py	2026-12-15 07:27:12.026697370 +0000
++++ b/harpll/train_posjitter.py	2026-12-15 07:47:18.716311099 +0000
+@@ -43,8 +43,8 @@
+     返回 [(text_head, lines, sample_id)],偏移在**每个 epoch**重新抽
+     (见 renumber()),否则 12 个 epoch 看到同一个 off,增强效果大幅削弱。
+     """
+-    recs = [json.loads(l) for l in
+-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     pool = [r for r in recs if r["split_role"] == split_role]
+     rng = np.random.default_rng(seed)
+     rows = []
+@@ -62,7 +62,7 @@
+     return rows
+ 
+ 
+-def renumber(row, tok, off, mode="tail", k0=5):
++def renumber(row, tok, off, mode="tail", k0=5, ctx=2048):
+     """把一个 row 按给定 off 重新编号,返回 (ids, n_cpl)。"""
+     lines = row["lines"]
+     out = []
+@@ -76,6 +76,9 @@
+             + ANS_MARK + row["ans"])
+     ids = tok(text)["input_ids"] + [tok.eos_token_id]
+     n_cpl = len(ids) - len(tok(row["head"])["input_ids"])
++    if ctx and len(ids) > ctx:
++        ids = ids[-ctx:]
++        n_cpl = min(n_cpl, len(ids) - 2)
+     return ids, n_cpl
+ 
+ 
+@@ -93,11 +96,16 @@
+     sd = torch.load(ck, map_location="cpu")
+     msd = dict(m.named_parameters())
+     hit = 0
++    miss = []
+     with torch.no_grad():
+         for k, v in sd.items():
+             if k in msd:
+                 msd[k].copy_(v.to(msd[k].dtype))
+                 hit += 1
++            else:
++                miss.append(k)
++    if hit != len(sd):
++        raise RuntimeError(f"[J] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
+     print(f"[J] init {root} 装载 {hit}/{len(sd)}", flush=True)
+ 
+ 
+@@ -113,9 +121,11 @@
+     ap.add_argument("--jitter", type=int, default=12)
+     ap.add_argument("--mode", choices=["all", "tail"], default="tail")
+     ap.add_argument("--k0", type=int, default=5)
++    ap.add_argument("--ctx", type=int, default=2048)
+     ap.add_argument("--device", default="cuda")
+     args = ap.parse_args()
+ 
++    torch.manual_seed(args.seed)
+     tok = load_tok()
+     rows = build_rows_jitter(args.data, tok, args.split, seed=args.seed,
+                              jitter=args.jitter, mode=args.mode, k0=args.k0)
+@@ -143,7 +153,7 @@
+         offs = [rng.randint(0, args.jitter) for _ in range(len(rows))]
+         for j, idx in enumerate(order):
+             row = rows[idx]
+-            ids_l, ncpl = renumber(row, tok, offs[j], args.mode, args.k0)
++            ids_l, ncpl = renumber(row, tok, offs[j], args.mode, args.k0, ctx=args.ctx)
+             if len(ids_l) < 4:
+                 continue
+             seq = ids_l
+diff --git a/harpll/train_t3_grpo.py b/harpll/train_t3_grpo.py
+--- a/harpll/train_t3_grpo.py	2026-12-15 07:23:19.978771580 +0000
++++ b/harpll/train_t3_grpo.py	2026-12-15 07:48:37.643285795 +0000
+@@ -57,8 +57,9 @@
+             h = model.model(input_ids=ids,
+                             attention_mask=att).last_hidden_state
+             last = att.sum(1) - 1
++            head = getattr(model, "lm_head", None) or model.model.embed_tokens
+             hh = h[torch.arange(h.size(0), device=device), last]
+-            outs.append(model.lm_head(hh).float())
++            outs.append(head(hh).float())
+     return torch.cat(outs)
+ 
+ 
+@@ -180,8 +181,9 @@
+     h = model.model(input_ids=ids_t.unsqueeze(0),
+                     attention_mask=att_t.unsqueeze(0)
+                     ).last_hidden_state[0]
++    head = getattr(model, "lm_head", None) or model.model.embed_tokens
+     pl = torch.tensor(pos_list, device=device)
+-    return model.lm_head(h[pl]).float()[:, i4]
++    return head(h[pl]).float()[:, i4]
+ 
+ 
+ def traj_prefix_logits(model, tok, rec, path, device, i4):
+@@ -190,16 +192,18 @@
+     for k in range(len(path)):
+         pre = state_text(rec, path[:k]) + f"第{k + 1}步: "
+         enc = tok(pre)["input_ids"]
++        head = getattr(model, "lm_head", None) or model.model.embed_tokens
+         h = model.model(input_ids=torch.tensor([enc], device=device)
+                         ).last_hidden_state[0, -1]
+-        lgs.append(model.lm_head(h).float()[i4])
++        lgs.append(head(h).float()[i4])
+     return torch.stack(lgs)
+ 
+ 
+ # ---------- 监控评测(无门控 greedy,批量 lockstep) ----------
+ 
+-def eval_passk(model, tok, aid, pool, device, k, temp=1.0):
+-    """动作级 pass@k:每题 k 条采样轨迹(k==n → any-success),T=1.0 纯采样。"""
++def eval_passk(model, tok, aid, pool, device, k, temp=1.0,
++               view="", rel=False, replan=0, frontier_layers=0):
++    """动作级 pass@k:每题 k 条采样轨迹(要求精确最优长度),支持 view/rel/replan/frontier。"""
+     was_training = model.training
+     model.eval()
+     i4 = idx4_tensor(aid, device)
+@@ -220,16 +224,29 @@
+                     if tr["done"]:
+                         continue
+                     s = tr["s"]
+-                    if env.is_goal(s) and len(tr["path"]) >= topt:
++                    if env.is_goal(s):
+                         tr["done"] = True
+-                        tr["ok"] = 1
++                        tr["ok"] = int(len(tr["path"]) == topt)
+                         continue
+                     legal = env.legal(s)
+                     if len(tr["path"]) >= topt + 8 or not legal:
+                         tr["done"] = True
+                         continue
+-                    texts.append(state_text(rec, tr["path"])
+-                                 + f"第{len(tr['path']) + 1}步: ")
++                    if view == "nl_frontier":
++                        from .frontier import state_text_frontier
++                        txt = (state_text_frontier(rec, tr["path"],
++                                                   max_layers=frontier_layers)
++                               + f"第{len(tr['path']) + 1}步: ")
++                    elif rel:
++                        dd = env.bfs(s)
++                        txt = (state_text(rec, tr["path"], rel=True,
++                                          chunk=replan, view=view or "nl")
++                               + f"还剩{0 if dd is None else dd}步: ")
++                    else:
++                        txt = (state_text(rec, tr["path"], chunk=replan,
++                                          view=view or "nl")
++                               + f"第{len(tr['path']) + 1}步: ")
++                    texts.append(txt)
+                     alive.append((tr, legal))
+                 if not alive:
+                     break
+@@ -287,7 +304,8 @@
+                      + f"还剩{_d(i)}步: " for i in batch]
+         else:
+             texts = [state_text(pool[i], paths[i],
+-                                summary_every=summary_every, chunk=replan)
++                                summary_every=summary_every, chunk=replan,
++                                view=view or "nl")
+                      + f"第{len(paths[i]) + 1}步: " for i in batch]
+         with torch.no_grad():
+             lg = batch_logits(model, tok, texts, device)
+@@ -297,7 +315,8 @@
+             legal = e.legal(s)
+             pv = {a: float(p4[b, k]) for k, a in enumerate(ACTIONS)}
+             top = max(legal, key=lambda a: pv[a])
+-            ents.append(-sum(pv[a] * math.log(pv[a] + 1e-12) for a in legal))
++            z = sum(pv[a] for a in legal) + 1e-12
++            ents.append(-sum((pv[a] / z) * math.log(max(pv[a] / z, 1e-12)) for a in legal))
+             dcur = e.bfs(s)
+             opt = 0
+             if dcur is not None:
+@@ -400,11 +419,16 @@
+                                      "F0_lora.pt"), map_location="cpu")
+         msd = dict(m.named_parameters())
+         hit = 0
++        miss = []
+         with torch.no_grad():
+             for k, v in sd.items():
+                 if k in msd:
+                     msd[k].copy_(v.to(msd[k].dtype))
+                     hit += 1
++                else:
++                    miss.append(k)
++        if hit != len(sd):
++            raise RuntimeError(f"[t3] checkpoint mismatch {hit}/{len(sd)}, missing={miss[:5]}")
+         print(f"[t3] {root} 装载 {hit}/{len(sd)}", flush=True)
+         return m
+ 
+@@ -613,6 +637,8 @@
+                 print(f"[t3] pass@{args.passk_eval} u{u}: "
+                       f"in={r.get('passk')} deep={r.get('passk_deep')}",
+                       flush=True)
++            with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
++                json.dump({"args": vars(args), "log": log}, f, ensure_ascii=False, indent=1)
+             if ent_lo is not None:
+                 rollout_temp = 1.2 if r["entropy"] < ent_lo else args.temp
+             if args.stop_mode == "entropy":
+@@ -644,12 +670,12 @@
+ 
+     final = save("last")
+     ev_final = monitor(u)
+-    json.dump({"args": vars(args), "stop": stop, "log": log,
+-               "eval_final": ev_final, "final_ckpt": final,
+-               "fb_total": fb_total, "fb_rows": fb_rows,
+-               "wall": round(time.time() - t0, 1)},
+-              open(os.path.join(out_dir, "train_log.json"), "w",
+-                   encoding="utf-8"), ensure_ascii=False, indent=1)
++    with open(os.path.join(out_dir, "train_log.json"), "w", encoding="utf-8") as f:
++        json.dump({"args": vars(args), "stop": stop, "log": log,
++                   "eval_final": ev_final, "final_ckpt": final,
++                   "fb_total": fb_total, "fb_rows": fb_rows,
++                   "wall": round(time.time() - t0, 1)},
++                  f, ensure_ascii=False, indent=1)
+     print(f"[t3] DONE stop={stop} u={u} final={ev_final}", flush=True)
+ 
+ 
+diff --git a/harpll/train_wdet.py b/harpll/train_wdet.py
+--- a/harpll/train_wdet.py	2026-12-15 07:23:31.975767749 +0000
++++ b/harpll/train_wdet.py	2026-12-15 07:47:18.714311100 +0000
+@@ -35,7 +35,6 @@
+ from .o1_gate2 import inject_lora, HF_DIR, lora_rank, lora_alpha
+ from .o1_cot import STEPS_MARK, ANS_MARK, VIEWS, cot_lines
+ from .t1_value import load_tok, T1Env
+-from .t1_path import canonical_path
+ from .geo import keep_actions
+ from . import pilot as cpu_pilot
+ 
+@@ -74,8 +73,8 @@
+     不能用"tok(text[:char_pos]) 的长度"去数 —— 子串重 tokenize 与全文 tokenize
+     在 BPE 边界上不保证一致(尤其动作字母前有空格时会被并进同一个 token)。
+     """
+-    recs = [json.loads(l) for l in
+-            open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8")]
++    with open(os.path.join(data_dir, "samples.jsonl"), encoding="utf-8") as f:
++        recs = [json.loads(l) for l in f]
+     pool = [r for r in recs if r["split_role"] == split_role]
+     rng = random.Random(seed)
+     rows, n_weighted_steps, n_offset_miss = [], 0, 0
+diff --git a/harpll/wiseft.py b/harpll/wiseft.py
+--- a/harpll/wiseft.py	2026-12-15 07:27:11.377697576 +0000
++++ b/harpll/wiseft.py	2026-12-15 07:47:18.694311106 +0000
+@@ -45,8 +45,8 @@
+             if k.endswith(".A"):
+                 new[k] = torch.cat([v, early[k]], dim=0)
+             elif k.endswith(".B"):
+-                # 烘焙 2.0: 装载端 rank=2r 时 scale=1.0，还原原 scale=2.0
+-                new[k] = 2.0 * torch.cat(
++                # 装载端 o1_gate2.lora_alpha() 默认 2*r (scale=2.0), 不可再乘 2.0 造成双倍放大
++                new[k] = torch.cat(
+                     [(1.0 - args.alpha) * v, args.alpha * early[k]], dim=1)
+             else:
+                 new[k] = v
