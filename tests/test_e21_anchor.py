@@ -100,6 +100,18 @@ class TestRouteBAnchorInvariants(unittest.TestCase):
         p2 = step_prompt_prefix(rec, [(anc1, "D", (1, 0))], view="nl_grid2d")
         self.assertTrue(train_prefix.startswith(p2))
 
+        # 生成前缀必须止于无空格的 "四邻D:"(尾空格会成 token 220,与训练 token 边界错位)
+        self.assertTrue(p1.endswith("第1步: 四邻D:"))
+        self.assertFalse(p1.endswith(" "))
+        self.assertTrue(p2.endswith("第2步: 四邻D:"))
+        # 动作读出前缀必须止于 "动作:"(不帶尾空格)
+        act_p1 = p1 + " " + anc1 + ANCHOR_SEP.rstrip()
+        self.assertTrue(train_prefix.startswith(act_p1))
+        self.assertFalse(act_p1.endswith(" "))
+        # 答案标记必须与 E18/E20 语料一致(全角冒号)
+        from harpll.train_e21_anchor import ANS_MARK
+        self.assertEqual(ANS_MARK, "\n答案：")
+
     def test_state_text_anchor_rejects_missing_explicit_view(self):
         rec = _make_gate_rec()
         with self.assertRaises(KeyError):

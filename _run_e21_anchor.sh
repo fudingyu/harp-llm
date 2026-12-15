@@ -1,8 +1,11 @@
 #!/bin/bash
 # E21 (路线 B): 2D+D4 逐步自回归四邻距离锚点 + Margin 训练与三朝向零 Oracle 评测
 set -euo pipefail
+cd /root/harpll_cot_env
+export PYTHONPATH=/root/harpll_cot_env/env/perf_triton:/root/harpll_cot_env/env/perf_deps:/root/harpll_cot_env
+export HARP_HF_DIR=/root/harpll_cot_env/model/Qwen3.5-0.8B-hf
 
-PYTHON="${PYTHON:-python3}"
+PYTHON="${PYTHON:-python}"
 DATA="${DATA:-data/mix_M50_d4_g2d}"
 OUT="${OUT:-out_e21/anchor}"
 VIEW="${VIEW:-nl_grid2d}"

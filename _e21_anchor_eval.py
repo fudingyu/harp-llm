@@ -36,6 +36,7 @@ from harpll.train_e21_anchor import (
     anchor_argmin,
     anchor_values,
     parse_anchor,
+    state_text_anchor,
     step_prompt_prefix,
 )
 
@@ -47,14 +48,19 @@ BANDS = (
 MAX_STEPS = 120
 
 
-def _extract_anchor_str(gen_text: str) -> str:
-    """从自回归续写中截取 ' -> 动作:' 或换行前的四邻锚点文本。"""
+def _cut_anchor_text(gen_text: str) -> str:
+    """从自回归续写中截取 ' -> 动作:' 或换行前的四邻锚点原文(保留前导空白)。"""
     s = gen_text
     for stop in (" ->", "->", "\n"):
         idx = s.find(stop)
         if idx >= 0:
             s = s[:idx]
-    return s.strip()
+    return s
+
+
+def _extract_anchor_str(gen_text: str) -> str:
+    """从自回归续写中截取 ' -> 动作:' 或换行前的四邻锚点文本(去首尾空白)。"""
+    return _cut_anchor_text(gen_text).strip()
 
 
 def _load_band_pool(data_dir: str | None, default_dir: str, split_role: str,
@@ -90,6 +96,34 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
     aid_list = [aid[a] for a in ACTIONS]
     aid_t = torch.tensor(aid_list, device=device, dtype=torch.long)
 
+    from transformers import StoppingCriteria, StoppingCriteriaList
+
+    class _AnchorStop(StoppingCriteria):
+        """生成到 '->' 或换行即停,不必把整行锚点后 32 token 跑满。"""
+
+        def __init__(self, prompt_len: int):
+            super().__init__()
+            self.prompt_len = prompt_len
+
+        def __call__(self, input_ids, scores, **kwargs):
+            stop = []
+            for row in input_ids:
+                txt = tok.decode(
+                    row[self.prompt_len:].tolist(), skip_special_tokens=True
+                )
+                stop.append(("->" in txt) or ("\n" in txt))
+            return torch.tensor(stop, dtype=torch.bool, device=input_ids.device)
+
+    def _cap_ids(ids, rec, cap):
+        """超长时保留题面头部 + 最近历史尾部(只裁中间历史;训练从未触发过截断)."""
+        if not cap or len(ids) <= cap:
+            return ids
+        head_ids = tok(state_text_anchor(rec, [], view=view))["input_ids"]
+        keep = cap - len(head_ids)
+        if keep <= 8:
+            return ids[-cap:]
+        return head_ids + ids[len(ids) - keep:]
+
     free = []
     rows = []
     by_tmpl = defaultdict(lambda: [0, 0])  # [ok, total]
@@ -112,9 +146,8 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
             if not legal:
                 break
             prompt = step_prompt_prefix(rec, history, view=view)
-            in_ids = tok(prompt)["input_ids"]
-            if ctx and len(in_ids) > ctx - max_anchor_tokens - 16:
-                in_ids = in_ids[-(ctx - max_anchor_tokens - 16):]
+            in_cap = (ctx - max_anchor_tokens - 16) if ctx else 0
+            in_ids = _cap_ids(tok(prompt)["input_ids"], rec, in_cap)
             inp = torch.tensor([in_ids], device=device, dtype=torch.long)
             att = torch.ones_like(inp)
 
@@ -126,17 +159,23 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
                     do_sample=False,
                     pad_token_id=tok.eos_token_id,
                     eos_token_id=tok.eos_token_id,
+                    stopping_criteria=StoppingCriteriaList([_AnchorStop(inp.shape[1])]),
                 )
             new_ids = gen[0, inp.shape[1]:].tolist()
             gen_txt = tok.decode(new_ids, skip_special_tokens=True)
-            anc_str = _extract_anchor_str(gen_txt)
+            anc_raw = _cut_anchor_text(gen_txt)
+            anc_str = anc_raw.strip()
+            if anc_str and not anc_raw[:1].isspace():
+                # 提示词末尾是 "四邻D:"(无空格);训练文本此处锚点首 token 是 " U"(带空格),
+                # 若模型没吐出前导空格,补齐后才能与训练序列逐 token 对齐
+                anc_raw = " " + anc_raw
             parsed = parse_anchor(anc_str)
 
-            # 在模型自己生成的锚点后拼上 " -> 动作: ",前向读出动作分布
-            act_prompt = prompt + anc_str + ANCHOR_SEP
-            act_ids = tok(act_prompt)["input_ids"]
-            if ctx and len(act_ids) > ctx:
-                act_ids = act_ids[-ctx:]
+            # 在模型自己生成的锚点后拼上 " -> 动作:"(不带尾空格!),前向读出动作分布。
+            # 训练期动作 token 是 " R"/" D"(带前导空格)且由 ":"(25) 位置的 hidden 预测;
+            # 若这里保留 ANCHOR_SEP 的尾空格,会多出 token 220 ' ',hidden 错位一位。
+            act_prompt = prompt + anc_raw + ANCHOR_SEP.rstrip()
+            act_ids = _cap_ids(tok(act_prompt)["input_ids"], rec, ctx or 0)
             a_inp = torch.tensor([act_ids], device=device, dtype=torch.long)
             with torch.no_grad():
                 h_last = m.model(input_ids=a_inp).last_hidden_state[0, -1]
@@ -190,7 +229,8 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
             s = env.step(s, chosen)
             history.append((anc_str, chosen, (s[0], s[1])))
             if env.is_goal(s):
-                ok = 1
+                # 与 E12/E17–E20 口径一致:必须恰好走到最优长度才算对
+                ok = int(len(history) == len(rec["answer"]["actions"]))
                 break
 
         if not ok and len(history) >= MAX_STEPS:

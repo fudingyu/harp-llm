@@ -35,9 +35,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from harpll.t1_value import ACTIONS, T1Env
 
 ANCHOR_PREFIX = "四邻D: "
+# 生成前缀用(无尾空格): "四邻D: " 的尾空格在 Qwen 分词里单独成 token(220),
+# 而训练文本中 "四邻D: U=..." 的空格与 'U' 合并为 token 533(" U") ⇒ 若前缀带尾空格,
+# 评测输入前缀 token 与训练序列错位一位。改为给到 "四邻D:"(无空格),由模型自回归生成
+# 带前导空格的第一个锚点 token,再拼接 " -> 动作: "。
+ANCHOR_HEAD = "四邻D:"
 ANCHOR_SEP = " -> 动作: "
 STEPS_MARK = "\n步骤：\n"
-ANS_MARK = "\n答案: "
+# 与 o1_gate2.ANS_MARK(全角冒号、无尾空格)一致,保证 E21 与 E18/E20 语料同格式。
+ANS_MARK = "\n答案："
 
 _PAIR_RE = re.compile(r"\b([UDLR])\s*=\s*(INF|X|[+-]?\d+)\b")
 
@@ -169,9 +175,13 @@ def state_text_anchor(rec: dict,
 def step_prompt_prefix(rec: dict,
                        history: list[tuple[str, str, tuple[int, int]]],
                        view: str = "nl_grid2d") -> str:
-    """构造第 k 步自回归生成四邻锚点的输入前缀(与训练文本逐字节对齐)。"""
+    """构造第 k 步自回归生成四邻锚点的输入前缀(与训练文本逐字节/逐 token 对齐)。
+
+    注意末尾用 ANCHOR_HEAD("四邻D:", 无尾空格)而不是 ANCHOR_PREFIX("四邻D: "):
+    后者尾空格在 Qwen 分词里成独立 token 220,与训练序列中 ' U'(533) 的边界错位。
+    """
     k = len(history) + 1
-    return state_text_anchor(rec, history, view=view) + f"第{k}步: {ANCHOR_PREFIX}"
+    return state_text_anchor(rec, history, view=view) + f"第{k}步: {ANCHOR_HEAD}"
 
 
 def full_train_text(rec: dict, view: str = "nl_grid2d",
@@ -539,6 +549,30 @@ def selftest(anchor_mode: str = "abs"):
     ids_p1 = tok(p1)["input_ids"]
     assert ids_full[:len(ids_p1)] == ids_p1, "第 1 步 token 前缀与训练序列不对齐"
     print(f"[selftest] 训练/评测第 1 步前缀逐 token 对齐 OK ({len(ids_p1)} tokens)")
+
+    # 2b) 生成锚点 → 拼 " -> 动作: " 的评测前向前缀(token 口径)也要与训练一致
+    env0 = T1Env(r0["params"])
+    s0 = env0.init_state()
+    acts0 = r0["answer"]["actions"]
+    if acts0:
+        vals0 = anchor_values(env0, s0, mode=anchor_mode)
+        anc0 = format_anchor(vals0, mode=anchor_mode)
+        # 训练动作位 hidden = "动作:" 的 ':' 之后(下一 token 才是 " R"),故评测 act_prompt
+        # 必须止于 " -> 动作:"(不带尾空格;尾空格会在 Qwen 分词里多出 token 220 导致错位)
+        act_p1 = p1 + " " + anc0 + ANCHOR_SEP.rstrip()
+        assert full_txt.startswith(act_p1), "第 1 步 动作前缀与训练文本不匹配"
+        ids_ap1 = tok(act_p1)["input_ids"]
+        assert ids_full[:len(ids_ap1)] == ids_ap1, "第 1 步 动作前缀 token 不对齐"
+
+        # 2c) 带模型自产锚点的第 2 步历史前缀逐 token 对齐
+        s1 = env0.step(s0, acts0[0])
+        p2 = step_prompt_prefix(
+            r0, [(anc0, acts0[0], (s1[0], s1[1]))], view="nl_grid2d"
+        )
+        assert full_txt.startswith(p2), "第 2 步前缀与训练文本不匹配"
+        ids_p2 = tok(p2)["input_ids"]
+        assert ids_full[:len(ids_p2)] == ids_p2, "第 2 步 token 前缀与训练序列不对齐"
+    print("[selftest] 训练/评测前缀逐 token 对齐 OK(1 步 / 动作位 / 2 步历史)")
 
     # 3) 合成前向/反向梯度检查
     torch.manual_seed(0)
