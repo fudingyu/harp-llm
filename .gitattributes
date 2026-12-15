@@ -1,0 +1,2 @@
+# Keep shell scripts LF-only so Linux/VPS bash never fails on CRLF (\r)
+*.sh text eol=lf
