@@ -1580,3 +1580,36 @@
   - 回归:E20 selftest PASS、`_e17_selftest_bands.py` PASS(三带 True / nl_grid2d),不需要导出 HARP_HF_DIR。
   - t1_path 的 alt_story(W×H 修正)/math 渲染保留;仅旧冻结 ood_style 的 alt_story/math 无法逐字重渲染(当前无实验依赖)。
   - 未做:未推 git commit(等 E20 收尾);VPS 上未整体打补丁(只换了 `_e11_loop_eval.py`);E11-v2 qf 重测待 E20 完成后。
+- [completed] **★★★★★ E20 结果:未过突破线 → 单步前向 0.6B–0.8B 改造线关闭,进入 (c) 收线(2026-12-15 16:51)**
+  — 文档 `docs/RESULTS-E20-2026-12-15.md`;预注册 §8 已填;链 `[chain] ALLDONE` 16:51:04(F=18)。
+  - **LM 头**:orig 29/24/17;rot180 28/24/16;rotfliph 27/22/18。
+  - **Δ̂ argmin 头**:orig 32/26/16;rot180 26/25/19;rotfliph 26/26/18。
+  - 判据(orig deep≥22 且 非门类≥6/34):LM 17、1/34;regΔ 16、1/34 → **未达**;带内 27+ PASS;旋转不归零。
+  - vs E17:LM deep 14→17(3:0,p=.25);regΔ 14→16(p=.63)。
+  - vs E18-ce-margin:LM in 34→29(4:9,p=.27)、deep 17→17;regΔ in 34→32、deep 17→16 → **无提升**。
+  - q_f(deep,LM,修复版脚本)= 1232/1288 = **95.65%**。
+  - 权重 md5:F0_lora e9658c90400d18c8de2e464a3e175dfe;F0_reg_head 84cf1cd19c75763bb8362972c27a0e88;备份 `/root/sj-fs/e20/`。
+  - ⇒ 按 Hydrogen 裁定 **(c) 收线**:路线 A gaptie 50/46/47 + live 50/50/50;纯模型两档 E18-ce-margin + M50r。
+- [completed] **E11 q_f 更正重测完成(修复版 `_e11_loop_eval.py`)** — deep qf:
+  E11-v2(2D) K1 **1210/1288=93.94%**,K2 1207=93.71%,K3 1207=93.71%,K4 1209=93.87%
+  → 主判据仍 FAIL(K3 vs K1 −0.23pp;配对 5:2,p=.453;非单调);
+  E11 v1(1D) K1 **1187/1288=92.16%**(旧 87.42%)⇒ 2D−1D = **+1.78pp**(旧报 +3.7pp,更正减半)。
+  已写:RESULTS-E11V2 顶部更正块、RESULTS-E20 §5/§7、HANDOFF §11;本地 out_calib/e11_e11v2fix_*、e11_e11fix_*;
+  `/root/sj-fs/e20/` 也存了一份(注:此新实例的 /root/sj-fs 只有 e20,旧 e16..e18ce 备份在 zWOEB6mG 的盘上)。
+- [completed] **E20 收尾完成 + 关机确认(2026-12-15 17:2x)**:回传 18+2 JSON + 6 个修正版 qf JSON → 备份 `/root/sj-fs/e20/` → 算家云控制台点「立即关机」→ 刷新确认 **24HZXrIa = 已关机 / 已暂停计费**。
+  ⇒ 本轮「(a) 收官检验」全部结束:E20 未过突破线 → 按 Hydrogen 裁定关闭单步前向 0.6B–0.8B 改造线,按 (c) 收线
+  (路线 A:gaptie 50/46/47 + live 50/50/50;纯模型:2D 最佳 E18-ce-margin、1D 单朝向 M50r);q_f 口径已更正;Neon 修复包已合入。
+
+- [in_progress] **E21(路线 B)代码已到(2026-12-15 晚;分支 `gemini/feat_route_b_e21_anchor_63edf02`,commit 3ed367b;基于 63edf02)** —
+  WebGemini 交付 `harpll/train_e21_anchor.py` + `_e21_anchor_eval.py` + `_run_e21_anchor.sh` + `tests/test_e21_anchor.py` + 预注册 `docs/PREREG-E21-ROUTE-B-ANCHOR-2026-12-15.md` + 报告 `DESIGN_E21_ROUTE_B_63edf02.md`。
+  - 设计:2D+D4 每步动作前自回归写四邻距离锚点 `U=..,D=..,L=..,R=..`(abs;非法 X;不可达 INF),历史保留 KV;推理 100% 自回归(零表/零 BFS/零 oracle);T2/T4 保持 o1_cot 格式;ctx=3072(ood_len3 50/50 超 2048)。
+  - **审查发现并已修**:
+    ① `step_prompt_prefix` 尾空格 "四邻D: " → 多出 token 220,与训练 `" U"`(533) 错位;改 `ANCHOR_HEAD="四邻D:"`(无尾空格),生成后补前导空格。
+    ② 动作 logits 读出:act_prompt 需止于 `-> 动作:`(去尾空格),否则 hidden 读在 220 后;训练动作 token 是 `" R"`(423) 等、由 `:`(25) 处 hidden 预测。
+    ③ `ok` 判分缺最优长度检查 → 改为 `len(history)==len(answer.actions)`(与 E12/E17–E20 同口径)。
+    ④ `ANS_MARK` 改 `"\n答案："`(全角,与 o1_gate2/E18/E20 一致)。
+    ⑤ 评测加 StoppingCriteria(遇 `->`/换行即停)+ 超长截断保留头部题面(`_cap_ids`)。
+    ⑥ `_run_e21_anchor.sh` 加 `cd /root/harpll_cot_env` + PYTHONPATH(perf_triton/perf_deps) + `HARP_HF_DIR` + `PYTHON=python`。
+  - 本地验证:`unittest test_e21_anchor.py` 5/5;`--selftest` PASS(832 步锚点往返;1 步/动作位/2 步历史 token 前缀对齐;合成反传);test_invariants 25/25。
+  - 预注册判据:orig deep ≥26/50 且 非门类 ≥10/34、带内 ≥27/50、旋转 deep ≥ orig−5 → 突破;22–25 或非门类 6–9 中间带;≤21 收线纯 AR 线。
+  - 待办:上 VPS(需开机 24HZXrIa 或克隆新实例)→ `--audit-len`(ctx 3072)→ 6ep 训练 → 冒烟 → 三朝向 + deep parse → 回传/备份/关机确认 → RESULTS-E21。
