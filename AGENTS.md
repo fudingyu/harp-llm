@@ -61,8 +61,13 @@
      powershell -ExecutionPolicy Bypass -File tools\sync_gemini_snapshot.ps1
      ```
      或仅导出增量补丁给 Gemini：`git diff <base>..HEAD > "/g/我的云端硬盘/ai-sync/harp-llm/patches/diff_$(git rev-parse --short HEAD).patch"`。
-- **合入 Gemini 补丁时**：
-  1. 从 `G:\我的云端硬盘\ai-sync\harp-llm\patches\` 读取 Gemini 写入的 `.patch` 文件；
-  2. 先切新分支（如 `git checkout -b gemini/<topic>`）；
-  3. 必须先执行 `git apply --check <patch>` 校验是否与当前版本冲突（必要时用 `--3way`），**禁止整包覆盖源文件**；
-  4. 合入后跑回归测试 `python -m pytest -q tests/test_invariants.py`，全部通过后再 `git commit` 并合并回 `main`。
+- **处理从 Web Gemini 返回的数据**（位于 `G:\我的云端硬盘\ai-sync\harp-llm\`）：
+  1. **`patches\*.patch`（代码/文档补丁）**：
+     - 优先使用一键脚本：`powershell -ExecutionPolicy Bypass -File tools\apply_gemini_patch.ps1`（加 `-MergeToMain` 可在测试通过后自动合并回 `main`、刷新 `snapshots\latest\` 并将补丁归档到 `patches\applied\`）；
+     - 手动操作时：先切新分支（如 `git checkout -b gemini/<topic>`）→ 必须先执行 `git apply --check <patch>`（必要时 `--3way`），**禁止整包覆盖源文件** → 跑 `python -m pytest -q tests/test_invariants.py` 全通后再仅暂存补丁改动文件 `git commit` 并合并回 `main`。
+  2. **`reports\*.md` 与 `reports\*.gdoc`（设计/审计报告）**：
+     - 普通 `.md` 可直接读取，先核对文首 `Based on commit:` 与本地当前 `HEAD` 是否一致，再对照本地真实代码验证后执行（不盲信未核实描述）；
+     - **若遇到 `.gdoc`（如 `xxx.md.gdoc`）**：这是 Web Gemini 误用 Google Docs 生成的网页快捷方式，本地 Agent 无法读取正文。有 `gdrive` CLI 权限时先 `gdrive readonly ls 1qbQwdUAsm2pBnG8ForQTSDt45LSKc5Ck` 查到 ID 再执行 `gdrive readonly export <FILE_ID> "<reports目录>\xxx.md" --format md` 导出后读取；无 `gdrive` 权限时**立刻提示用户**在浏览器点「文件 → 下载 → Markdown (.md)」存回同目录或请 Antigravity 导出，**严禁猜测 `.gdoc` 内容**。
+  3. **`reports\SYNC_HISTORY.md` 与 `snapshots\`**：
+     - `SYNC_HISTORY.md` 由 `sync_gemini_snapshot.ps1` / `apply_gemini_patch.ps1` 自动追加（只增不删，用于核对提交版本和回滚点）；
+     - `snapshots\latest\` 仅作本地向 Web 输出的只读镜像，禁止反向拷回代码库覆盖源文件。
