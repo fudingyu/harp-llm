@@ -68,17 +68,17 @@
 
 ## 6. 与 Gemini 协作规范（追加固定流程）
 
-- **交换目录边界**：云端 Google Drive / 本地交换目录固定为 `ai-sync/harp-llm/{patches,snapshots,reports}/`，本地真实代码仓库保持在原硬盘路径，**严禁**将代码仓库放进 Google Drive 同步。
+- **交换目录边界**：Google Drive 桌面版同步交换目录固定为 `G:\我的云端硬盘\ai-sync\harp-llm\{patches,snapshots,reports}\`（Git Bash 下为 `/g/我的云端硬盘/ai-sync/harp-llm/...`），本地真实代码仓库保持在原硬盘路径，**严禁**将代码仓库放进 Google Drive 同步。
 - **发起审查前**：
   1. 确保改动已 `git commit` 并 `git push` 到 GitHub；
   2. 将当前分支名和完整或短 commit hash（`git rev-parse --short HEAD`）提供给 Gemini；
   3. 如需 Gemini 一次性审计全仓多个文件，执行：
      ```bash
-     git archive -o "<Drive>/ai-sync/harp-llm/snapshots/code_<sha>.zip" HEAD
+     git archive -o "/g/我的云端硬盘/ai-sync/harp-llm/snapshots/code_$(git rev-parse --short HEAD).zip" HEAD
      ```
      导出纯代码快照（只含 Git 跟踪文件）。
 - **合入 Gemini 补丁时**：
-  1. 从 `ai-sync/harp-llm/patches/` 读取 Gemini 写入的 `.patch` 文件；
+  1. 从 `G:\我的云端硬盘\ai-sync\harp-llm\patches\` 读取 Gemini 写入的 `.patch` 文件；
   2. 先切新分支（如 `git checkout -b gemini/<topic>`）；
   3. 必须先执行 `git apply --check <patch>` 校验是否与当前版本冲突（必要时用 `--3way`），**禁止整包覆盖源文件**；
   4. 合入后跑回归测试 `pytest -q tests/test_invariants.py`，全部通过后再 `git commit`、`git push` 并合并回 `main`。
