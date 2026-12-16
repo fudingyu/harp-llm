@@ -1651,3 +1651,5 @@
   - 判定：orig deep 13≤21、non-gate 0/34、in-band 3/27 ⇒ 未达线 → 按预注册收线纯 AR 线；纯模型线保持 E18-ce-margin（orig 34/24/17）。
   - 产物：权重 md5 edf7b3232f94cbc7ec35405d94959610；JSON 回传 out_calib/；备份 `/root/sj-fs/e21`(27 files) + `/root/sj-fs/e22`(9 files)。
   - **关机未确认**：算家云 IAB 需重新登录（手机号/微信），无法自动点关机 → 待用户手动关机确认（按 feedback-vps-closeout 未确认关机该轮未完成）。
+- [completed] **E21 关机已确认（2026-12-17 00:xx）**：用户登录算家云后，在控制台（项目实例 → 24HZXrIa → 立即关机 → 确认框「确定」；真实鼠标点击确认框有效）→ 刷新页面显示 **已关机 / 已暂停计费**。
+  ⇒ E21 轮收尾三件事（回传 JSON、备份 `/root/sj-fs/e21|e22`、关机确认）全部完成。
