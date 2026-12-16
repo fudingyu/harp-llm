@@ -1643,3 +1643,11 @@
   - last 列复现历史读数；pre ≤ last+2 且 p≥0.05 → 按预注册维持原结论（单步前向线关闭不变）；P0 语义错位对深带解题数影响可忽略。
   - 4 个 JSON 已回传 `out_calib/e12_*_realign_*_deep.json`（md5 a6b5d339 / 452264e4 / d21c9631 / 195c15b4）；新增 `_e22_read.py`。
   - 局限：只跑深带；q_f 未复测对齐口径。
+
+- [completed] **★★★★★ E21 结果：路线 B 未过线，纯 AR 线收线（2026-12-16 23:29 链 ALLDONE；诊断 23:55）** — 文档 `docs/RESULTS-E21-ROUTE-B-2026-12-16.md`。
+  - 主结果（LM，精确最优长度）：orig 3/21/13（深带非门类 0/34）；rot180 1/18/8；rotfliph 5/13/11；deep parse 14/50。
+  - 预检：audit-len train 4668 max 2684 >3072=0；锚点值 ≥40 占 1.41%（深带 7.7%）、≥45 仅 0.15%。
+  - 诊断（deep）：cold exact 20% 但 argmin/LM=100%；tf(gold hist) exact 87.5% MAE .044 argmin 98.9% LM 96.0% vs free-run exact 8.0% MAE 19.96 argmin 85.4% ⇒ 暴露偏差为主。
+  - 判定：orig deep 13≤21、non-gate 0/34、in-band 3/27 ⇒ 未达线 → 按预注册收线纯 AR 线；纯模型线保持 E18-ce-margin（orig 34/24/17）。
+  - 产物：权重 md5 edf7b3232f94cbc7ec35405d94959610；JSON 回传 out_calib/；备份 `/root/sj-fs/e21`(27 files) + `/root/sj-fs/e22`(9 files)。
+  - **关机未确认**：算家云 IAB 需重新登录（手机号/微信），无法自动点关机 → 待用户手动关机确认（按 feedback-vps-closeout 未确认关机该轮未完成）。
