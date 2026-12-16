@@ -1627,3 +1627,13 @@
   - 待办:等 E21 跑完(或开机后)上传并跑 `_run_realign_check.sh`,按预注册判定写 RESULTS-E22。
   - 未做(仅记录):`train_posjitter.py` / `train_wdet.py` 左截断会切题面(P2,旧已结案脚本未改);
     `GeminiFeedback/harp-llm-fixes-bundle/` 38 个旧副本仍在 Git(是否清理待确认)。
+
+- [in_progress] **E21 上卡启动 + 预检（2026-12-16 13:34–13:35，实例 24HZXrIa 由用户手动开机，容器 9a811f1c01d5）**
+  - 预检（`_push_e21.sh`：上传 + py_compile + selftest PASS + audit-len + 锚点值分布）：
+    - `--audit-len`（ctx 3072）：train n=4668 max=2684 >3072=0（>2048=403）；e17_eval_{orig,rot180,rotfliph} n=150 max≤2605 >3072=0。
+    - 锚点分布（`_e21_anchor_dist.py`，train T1 3000 条/68155 步/218218 数值格）：≥40 仅 3087 格=1.41%（≥45 仅 0.15%，最大 51）；最优长度 ≥40 记录 334/3000=11.1%。
+      深带 eval 锚点 ≥40 约占 7.7%（本地算得：523/6818，最大 49，最优长度 41–48）⇒ 监督稀疏但存在（数值外推风险量化）。
+  - 13:34:01 启动 E22 零训练复核（`_run_realign_check.sh`，deep，E18-ce-margin/E20-LM × last/pre）；sanity ALIGN_SANITY_OK。
+  - 13:35:29 启动 E21 主链（`_run_e21_anchor.sh`：selftest→audit-len→6ep train ctx3072→冒烟→三朝向→deep parse），日志 `e21.log` / `out_e21_train.log`。
+  - 新增 `_e21_anchor_dist.py`、`_e21_anchor_diag.py`（冷启动/暴露偏差：空历史第 1 步 + gold 历史 teacher-forced 锚点精确率/MAE/argmin/LM 动作准确率），已上传 VPS。
+  - 收尾清单：回传 JSON → 备份 `/root/sj-fs/e21|e22/` → 关机确认 → RESULTS-E21/E22 + 预注册补充（冷启动/暴露偏差/数值外推）。
