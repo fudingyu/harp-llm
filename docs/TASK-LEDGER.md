@@ -1637,3 +1637,9 @@
   - 13:35:29 启动 E21 主链（`_run_e21_anchor.sh`：selftest→audit-len→6ep train ctx3072→冒烟→三朝向→deep parse），日志 `e21.log` / `out_e21_train.log`。
   - 新增 `_e21_anchor_dist.py`、`_e21_anchor_diag.py`（冷启动/暴露偏差：空历史第 1 步 + gold 历史 teacher-forced 锚点精确率/MAE/argmin/LM 动作准确率），已上传 VPS。
   - 收尾清单：回传 JSON → 备份 `/root/sj-fs/e21|e22/` → 关机确认 → RESULTS-E21/E22 + 预注册补充（冷启动/暴露偏差/数值外推）。
+
+- [completed] **E22 结果：对齐口径不改变深带结论（2026-12-16 13:52，实例 24HZXrIa）** — 文档 `docs/RESULTS-E22-READOUT-ALIGN-2026-12-16.md`。
+  - E18-ce-margin：last 17/50 vs pre 18/50（配对 10=0 01=1，p=1.0）；E20-LM：last 17/50 vs pre 15/50（10=2 01=0，p=0.5）。
+  - last 列复现历史读数；pre ≤ last+2 且 p≥0.05 → 按预注册维持原结论（单步前向线关闭不变）；P0 语义错位对深带解题数影响可忽略。
+  - 4 个 JSON 已回传 `out_calib/e12_*_realign_*_deep.json`（md5 a6b5d339 / 452264e4 / d21c9631 / 195c15b4）；新增 `_e22_read.py`。
+  - 局限：只跑深带；q_f 未复测对齐口径。
