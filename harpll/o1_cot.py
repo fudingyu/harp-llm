@@ -184,8 +184,8 @@ def build_rows(data_dir, tok, split_role, fmt="cot", seed=0, manifest=None,
                 st = item["state"]
                 head += (f"第{i}步: {item['action']}, "
                          f"走后位置=({st[0]},{st[1]})\n")
-            head += f"第{len(prefix) + 1}步: "
             if lines:
+                head += f"第{len(prefix) + 1}步: "
                 first = lines[0].split(": ", 1)[1]
                 mid = first + "\n"
                 if len(lines) > 1:

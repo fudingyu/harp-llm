@@ -54,6 +54,7 @@ def main(argv=None):
     ap.add_argument("--bands", default="deep")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--max-anchor-tokens", type=int, default=32)
+    ap.add_argument("--ctx", type=int, default=3072)
     ap.add_argument("--anchor-mode", default="abs", choices=["abs", "delta"])
     ap.add_argument("--out-dir", default="out_calib")
     ap.add_argument("--device", default="cuda")
@@ -86,9 +87,21 @@ def main(argv=None):
                 out.append(("->" in t) or ("\n" in t))
             return torch.tensor(out, dtype=torch.bool, device=input_ids.device)
 
-    def gen_anchor(rec, history):
-        prompt = step_prompt_prefix(rec, history, view=args.view)
+    def _fit_prompt(rec, history, cap):
+        h = history
+        prompt = step_prompt_prefix(rec, h, view=args.view)
         ids = tok(prompt)["input_ids"]
+        while cap and len(ids) > cap and h:
+            h = h[1:]
+            prompt = step_prompt_prefix(rec, h, view=args.view)
+            ids = tok(prompt)["input_ids"]
+        if cap and len(ids) > cap:
+            ids = ids[-cap:]
+        return prompt, ids
+
+    def gen_anchor(rec, history):
+        in_cap = (args.ctx - args.max_anchor_tokens - 16) if args.ctx else 0
+        prompt, ids = _fit_prompt(rec, history, in_cap)
         inp = torch.tensor([ids], device=device, dtype=torch.long)
         with torch.no_grad():
             g = m.generate(
@@ -100,13 +113,14 @@ def main(argv=None):
         txt = tok.decode(g[0, inp.shape[1]:].tolist(), skip_special_tokens=True)
         raw = _cut(txt)
         anc = raw.strip()
-        if anc and not raw[:1].isspace():
-            raw = " " + raw
+        raw = (" " + anc) if anc else ""
         return anc, raw, prompt
 
     def lm_probs(prompt, anc_raw):
         act_prompt = prompt + anc_raw + ANCHOR_SEP.rstrip()
         ids = tok(act_prompt)["input_ids"]
+        if args.ctx and len(ids) > args.ctx:
+            ids = ids[-args.ctx:]
         a_inp = torch.tensor([ids], device=device, dtype=torch.long)
         with torch.no_grad():
             h = m.model(input_ids=a_inp).last_hidden_state[0, -1]
@@ -123,7 +137,8 @@ def main(argv=None):
         pool, used_dir = _load_band_pool(args.data_dir or None, def_dir, role,
                                          args.view, limit=args.limit)
         rows = []
-        agg = defaultdict(lambda: [0, 0, 0.0, 0, 0])  # [n, exact, mae_sum, mae_n, argmin]
+        # [n, exact, raw_exact, mae_sum, mae_cnt(per-neighbor), argmin, lm_ok]
+        agg = defaultdict(lambda: [0, 0, 0, 0.0, 0, 0, 0])
         act_acc = [0, 0]
         for idx, rec in enumerate(pool):
             env = T1Env(rec["params"])
@@ -135,15 +150,16 @@ def main(argv=None):
                 ganc = format_anchor(gvals, mode=args.anchor_mode)
                 anc, raw, prompt = gen_anchor(rec, gold_hist)
                 parsed = parse_anchor(anc)
-                exact = int(anc == ganc)
-                mae = None
+                exact = int(parsed == gvals)
+                raw_exact = int(anc == ganc)
+                mae_step_sum = 0.0
+                mae_step_cnt = 0
                 for a in env.legal(s):
                     gv, pv = gvals[a], parsed.get(a)
                     if isinstance(gv, int) and isinstance(pv, int):
-                        if mae is None:
-                            mae = abs(pv - gv)
-                        else:
-                            mae += abs(pv - gv)
+                        mae_step_sum += abs(pv - gv)
+                        mae_step_cnt += 1
+                step_mae = round(mae_step_sum / mae_step_cnt, 3) if mae_step_cnt else None
                 best = anchor_argmin(parsed, env.legal(s))
                 d0 = env.bfs(s)
                 star = [a for a in env.legal(s)
@@ -156,21 +172,24 @@ def main(argv=None):
                     c = agg[key]
                     c[0] += 1
                     c[1] += exact
-                    if mae is not None:
-                        c[2] += mae
-                        c[3] += 1
-                    c[4] += argmin_ok
+                    c[2] += raw_exact
+                    c[3] += mae_step_sum
+                    c[4] += mae_step_cnt
+                    c[5] += argmin_ok
+                    c[6] += lm_ok
                 act_acc[0] += lm_ok
                 act_acc[1] += 1
-                rows.append([rec.get("sample_id"), j, exact, mae, argmin_ok,
+                rows.append([rec.get("sample_id"), j, exact, step_mae, argmin_ok,
                              lm_ok, anc, ganc])
                 s = env.step(s, gact)
                 gold_hist.append((ganc, gact, (s[0], s[1])))
         out = {"band": band, "n": len(pool), "steps": len(rows),
                "agg": {k: {"n": v[0], "exact": v[1],
                            "exact_rate": round(v[1] / v[0], 4) if v[0] else 0.0,
-                           "mae": round(v[2] / v[3], 3) if v[3] else None,
-                           "argmin_acc": round(v[4] / v[0], 4) if v[0] else 0.0}
+                           "raw_exact_rate": round(v[2] / v[0], 4) if v[0] else 0.0,
+                           "mae": round(v[3] / v[4], 3) if v[4] else None,
+                           "argmin_acc": round(v[5] / v[0], 4) if v[0] else 0.0,
+                           "lm_action_acc": round(v[6] / v[0], 4) if v[0] else 0.0}
                        for k, v in agg.items()},
                "lm_action_acc": round(act_acc[0] / act_acc[1], 4) if act_acc[1] else 0.0,
                "rows": rows}

@@ -407,11 +407,11 @@ def train_arm(seed: int, data_dir: str, tok, cfg, device: str):
         flush=True,
     )
 
+    rows = build_rows_e21(
+        data_dir, tok, "train", seed=seed,
+        view=cfg.view, ctx=cfg.ctx, anchor_mode=cfg.anchor_mode,
+    )
     for ep in range(cfg.epochs):
-        rows = build_rows_e21(
-            data_dir, tok, "train", seed=1000 + ep,
-            view=cfg.view, ctx=cfg.ctx, anchor_mode=cfg.anchor_mode,
-        )
         order = episode_order_e18(rows, rng)
         micro = cfg.micro_batch or 1
         accum = max(1, 8 // micro)
@@ -428,6 +428,8 @@ def train_arm(seed: int, data_dir: str, tok, cfg, device: str):
                 float(cfg.margin_gamma), float(cfg.margin_lambda),
                 use_soft=False,
             )
+            if not math.isfinite(float(loss)):
+                raise RuntimeError(f"NaN@E21@seed{seed}@ep{ep + 1}@bi{bi}")
             (loss / accum).backward()
             if (bi + 1) % accum == 0 or i0 + micro >= len(order):
                 torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -437,8 +439,6 @@ def train_arm(seed: int, data_dir: str, tok, cfg, device: str):
                 opt.step()
                 opt.zero_grad()
                 step += 1
-                if not math.isfinite(float(loss)):
-                    raise RuntimeError(f"NaN@E21@seed{seed}@step{step}")
                 if step % 20 == 0:
                     print(
                         f"[E21@{seed}] ep{ep + 1} step{step} "

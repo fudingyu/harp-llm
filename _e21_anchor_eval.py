@@ -115,7 +115,7 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
             return torch.tensor(stop, dtype=torch.bool, device=input_ids.device)
 
     def _cap_ids(ids, rec, cap):
-        """超长时保留题面头部 + 最近历史尾部(只裁中间历史;训练从未触发过截断)."""
+        """兜底截断: 超长时保留题面头部 + 最近尾部."""
         if not cap or len(ids) <= cap:
             return ids
         head_ids = tok(state_text_anchor(rec, [], view=view))["input_ids"]
@@ -123,6 +123,19 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
         if keep <= 8:
             return ids[-cap:]
         return head_ids + ids[len(ids) - keep:]
+
+    def _fit_step_prompt(rec, history, cap):
+        """超长时按完整历史步丢弃最早条目,避免在任意 token 边界切碎步骤行."""
+        h = history
+        prompt = step_prompt_prefix(rec, h, view=view)
+        ids = tok(prompt)["input_ids"]
+        while cap and len(ids) > cap and h:
+            h = h[1:]
+            prompt = step_prompt_prefix(rec, h, view=view)
+            ids = tok(prompt)["input_ids"]
+        if cap and len(ids) > cap:
+            ids = _cap_ids(ids, rec, cap)
+        return prompt, ids
 
     free = []
     rows = []
@@ -145,9 +158,8 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
             legal = env.legal(s)
             if not legal:
                 break
-            prompt = step_prompt_prefix(rec, history, view=view)
             in_cap = (ctx - max_anchor_tokens - 16) if ctx else 0
-            in_ids = _cap_ids(tok(prompt)["input_ids"], rec, in_cap)
+            prompt, in_ids = _fit_step_prompt(rec, history, in_cap)
             inp = torch.tensor([in_ids], device=device, dtype=torch.long)
             att = torch.ones_like(inp)
 
@@ -165,10 +177,9 @@ def eval_band(m, tok, aid: dict[str, int], pool: list[dict], band: str,
             gen_txt = tok.decode(new_ids, skip_special_tokens=True)
             anc_raw = _cut_anchor_text(gen_txt)
             anc_str = anc_raw.strip()
-            if anc_str and not anc_raw[:1].isspace():
-                # 提示词末尾是 "四邻D:"(无空格);训练文本此处锚点首 token 是 " U"(带空格),
-                # 若模型没吐出前导空格,补齐后才能与训练序列逐 token 对齐
-                anc_raw = " " + anc_raw
+            # 提示词末尾是 "四邻D:"(无空格);训练文本此处锚点首 token 是 " U"(带空格),
+            # 统一规整为单前导空格且无尾空格,避免模型在 "->" 前多吐空格导致双空格错位
+            anc_raw = (" " + anc_str) if anc_str else ""
             parsed = parse_anchor(anc_str)
 
             # 在模型自己生成的锚点后拼上 " -> 动作:"(不带尾空格!),前向读出动作分布。
