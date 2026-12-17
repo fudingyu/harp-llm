@@ -112,9 +112,13 @@ class TransformerBlock(nn.Module):
 
 
 def sinusoidal_loop_embed(step_idx: int, dim: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-    """无额外可学习参数的固定正弦圈数嵌入，区分第 1..K 圈迭代。"""
+    """无额外可学习参数的固定正弦圈数嵌入，区分第 1..K 圈迭代。
+
+    base=32（而非 10000）：K≤8 时相邻圈夹角足够大（base=10000 时 cos(e0,e1)=0.973，
+    模型几乎分不清第 1 圈与第 2 圈）。
+    """
     half = dim // 2
-    inv = torch.exp(-math.log(10000.0) * torch.arange(half, device=device, dtype=torch.float32) / max(half, 1))
+    inv = torch.exp(-math.log(32.0) * torch.arange(half, device=device, dtype=torch.float32) / max(half, 1))
     ang = float(step_idx + 1) * inv
     emb = torch.cat((ang.sin(), ang.cos()), dim=-1)
     if emb.numel() < dim:
@@ -198,12 +202,16 @@ class Stage1RecTransformer(nn.Module):
         x0 = x
         h = x0
         g = torch.tanh(self.loop_gate).to(dtype=h.dtype).view(1, 1, -1)
+        # 按总圈数缩放更新（零新增参数）：g 跨圈共享，若不缩放则残差范数随 K 线性膨胀
+        # （实测 K=8 进 Exit 层时范数 79.0 vs K=1 的 11.5），会污染 K 的单变量对比。
+        # 除以 sqrt(K) 后每圈贡献均等；K=1 时除数为 1，与基线逐位相同。
+        loop_scale = 1.0 / math.sqrt(self.k_loops)
         for k in range(self.k_loops):
             ek = sinusoidal_loop_embed(k, self.d_model, h.device, h.dtype)
             u = self.core_norm(h + x0 + ek)
             for blk in self.core_layers:
                 u = blk(u)
-            h = h + g * u
+            h = h + loop_scale * g * u
         for blk in self.exit_layers:
             h = blk(h)
         y = self.final_norm(h)

@@ -14,4 +14,4 @@ for f in harpll/stage1_grid.py harpll/stage1_rec_model.py harpll/train_stage1_re
   "$PY" vps/vps_upload.py "$f" "/root/harpll_cot_env/$f" | tail -1
 done
 
-"$PY" vps/vps_run.py --timeout 240 "cd /root/harpll_cot_env && bash -n _run_stage1_rec.sh && python3 -m py_compile harpll/stage1_grid.py harpll/stage1_rec_model.py harpll/train_stage1_rec.py && echo S1_COMPILE_OK && python3 -m pytest -q tests/test_stage1_rec.py && python3 -m harpll.stage1_grid --selftest && python3 -m harpll.stage1_rec_model --selftest && python3 -m harpll.train_stage1_rec --selftest"
+"$PY" vps/vps_run.py --timeout 300 "cd /root/harpll_cot_env && export PYTHONPATH=/root/harpll_cot_env/env/perf_triton:/root/harpll_cot_env/env/perf_deps:/root/harpll_cot_env && bash -n _run_stage1_rec.sh && python -m py_compile harpll/stage1_grid.py harpll/stage1_rec_model.py harpll/train_stage1_rec.py && echo S1_COMPILE_OK && python -m pytest -q tests/test_stage1_rec.py && python -m harpll.stage1_grid --selftest && python -m harpll.stage1_rec_model --selftest && python -m harpll.train_stage1_rec --selftest"

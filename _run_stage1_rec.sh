@@ -3,12 +3,15 @@
 set -euo pipefail
 
 cd "${REPO_DIR:-/root/harpll_cot_env}"
-PYTHON="${PYTHON:-python3}"
+# 与已跑通的 _run_e21_anchor.sh 对齐：VPS 上默认 python3 可能指向系统环境（无 torch），
+# 须用 conda 的 python 并补 PYTHONPATH。
+PYTHON="${PYTHON:-python}"
 DATA="${DATA:-data/mix_M50_d4_g2d}"
 OUT_ROOT="${OUT_ROOT:-out_s1_rec}"
 EPOCHS="${EPOCHS:-20}"
 BATCH_SIZE="${BATCH_SIZE:-64}"
 DEVICE="${DEVICE:-cuda}"
+export PYTHONPATH=/root/harpll_cot_env/env/perf_triton:/root/harpll_cot_env/env/perf_deps:/root/harpll_cot_env
 export PYTHONIOENCODING=utf-8
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 
@@ -16,7 +19,8 @@ mkdir -p out_calib "$OUT_ROOT"
 echo "[s1_rec] start $(date +%F' '%T) data=${DATA} epochs=${EPOCHS} bs=${BATCH_SIZE} device=${DEVICE}"
 
 echo "[s1_rec] === 0/5 零 GPU 不变量自检 $(date +%T)"
-"$PYTHON" -m harpll.stage1_grid --selftest
+# --data "$DATA"：保证以后换目录扫数据剂量时，也先过 <=24x24 画布上限检查
+"$PYTHON" -m harpll.stage1_grid --selftest --data "$DATA"
 "$PYTHON" -m harpll.stage1_rec_model --selftest
 "$PYTHON" -m harpll.train_stage1_rec --selftest
 

@@ -1659,3 +1659,10 @@
   - 独立实现：`harpll/stage1_grid.py`（24×24 `#` 填充画布、`has_switch=True` 清 `K/X`、`vocab=64`、`SEQ_LEN=609`、先滤 `family=='T1' and split_role=='train'` 再按 `base_id` + `param_hash` 联合 90/10 切分）、`harpll/stage1_rec_model.py`（10.65M，`Entry(2)+Core(2×K)+Exit(2)`，显式 `is_causal=False`，共享 `loop_gate=0.5` + 固定正弦 `e_k` 保证 `K∈{1,2,4,8}` 参数逐个相等）、`harpll/train_stage1_rec.py`（CE+Margin、L0 门禁、三朝向×三带批量锁步自由走步与按深度 `1-4/5-8/9+` 诱饵诊断）、`tests/test_stage1_rec.py`、`_run_stage1_rec.sh`、`_push_stage1_rec.sh`。
   - 本地零 GPU 验证全部通过：`pytest -q` 全套（`test_invariants.py` + `test_e21_anchor.py` + `test_stage1_rec.py`）与三模块 `--selftest`。
   - 待办：算家云开机后运行 `_push_stage1_rec.sh` 校验 → `nohup bash _run_stage1_rec.sh > s1_rec.log 2>&1 &`（先过 `K=1` L0 门禁再扫 `K=2,4,8`）→ 回传 JSON + 关机。
+
+- [in_progress] **Stage 1（S1-REC，15M 双向递归快筛）代码已实现并经开跑前复核修订（2026-12-17，分支 `exp/stage1-15m-rec`）**
+  - Neon 实现（commit 296ed6d）：`harpll/stage1_grid.py`（24×24 固定画布 / 609 token / 词表 64 / D4 防泄露切分）、`stage1_rec_model.py`（10.65M 双向全注意力，Entry2→Core2 共享循环 K 圈→Exit2→4 动作头）、`train_stage1_rec.py`（CE+Margin、L0 门禁、三朝向×三带批量锁步评测、诱饵深度分桶）、`tests/test_stage1_rec.py`、`_run_stage1_rec.sh`、`_push_stage1_rec.sh`；预注册 `docs/PREREG-STAGE1-15M-REC-2026-12-17.md`。
+  - **独立复核（本会话）**：39 项测试复现通过；参数量 K=1/2/4/8 均 10,648,708；诱饵诊断、D4 切分、`val≥0.90` 门槛（94.4% 步骤确实可能出错）均核实无 bug。
+  - **开跑前修订（v1.2，Neon 复核 5 条全部落地）**：① 残差范数随 K 线性膨胀（79.0 vs 11.5，比值 6.87）→ 每圈更新除以 sqrt(K)，降到 2.37–2.40，K=1 逐位不变，并加回归测试（已验证去掉修复即变红）；② 循环圈嵌入 base 10000→32（cos(e0,e1) 0.973→0.930）；③ L0 门禁只在 `val_opt<0.90` 时硬退出，`orig in` 偏低改为 WARNING 继续跑 K=2/4/8；④ 脚本改用 conda `python` + PYTHONPATH；⑤ `--selftest --data` 改为**追加**默认目录（原实现是替换，会让三套评测集跳过 24×24 护栏）。
+  - 验证：`pytest tests/test_invariants.py tests/test_e21_anchor.py tests/test_stage1_rec.py` → **41 passed**；三个 selftest PASS；脚本 LF + pipefail。
+  - 待办：开机 → `bash _push_stage1_rec.sh`（上传+远端自检）→ `--max-steps` 冒烟测速 → 全量 K=1/2/4/8 → 回传/备份/关机确认 → RESULTS-S1-REC。

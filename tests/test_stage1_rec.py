@@ -27,7 +27,7 @@ from harpll.stage1_grid import (
     encode_state,
     split_train_val_records,
 )
-from harpll.stage1_rec_model import Stage1RecTransformer
+from harpll.stage1_rec_model import Stage1RecTransformer, sinusoidal_loop_embed
 from harpll.t1_path import recompute
 from harpll.train_e18_soft import _soft_hinge
 from harpll.train_stage1_rec import compute_ce_margin_loss, eval_band
@@ -133,6 +133,47 @@ class TestStage1Rec(unittest.TestCase):
         loss.backward()
         self.assertIsNotNone(m.loop_gate.grad)
         self.assertGreater(float(m.loop_gate.grad.abs().sum()), 0.0)
+
+    def test_core_residual_norm_bounded_across_k(self):
+        """跨 K 的 Core 输出残差范数必须有界，否则 K 的单变量对比被"残差膨胀"污染。
+
+        回归背景：修复前 h = h + g*u（g 跨圈共享）使范数随 K 线性增长，
+        实测 K=8 进 Exit 层时为 79.0，而 K=1 仅 11.5（比值 6.87）。
+        修复后（每圈更新除以 sqrt(K)）比值应明显小于线性增长。
+        注意：比值随宽度变化（默认 384 宽实测 ~2.4；窄模型 128 宽 ~2.65），
+        故此处用与真实实验相同的默认配置，阈值取 3.0（留余量）——
+        关键是"显著低于修复前的 6.87"，而非某个精确数。
+        通过 hook 抓真实 forward 中进入 Exit 层的残差，避免测试与实现脱节。
+        """
+        torch.manual_seed(0)
+        final_norm = {}
+        for k in (1, 2, 4, 8):
+            # 使用默认配置（384/1024/6），与 VPS 实验一致
+            m = Stage1RecTransformer(k_loops=k).eval()
+            captured = {}
+
+            def _grab(mod, args, out=None):
+                captured["h"] = args[0].detach()
+
+            handle = m.exit_layers[0].register_forward_pre_hook(_grab)
+            ids = torch.randint(5, 11, (4, SEQ_LEN))
+            with torch.no_grad():
+                m(ids)
+            handle.remove()
+            final_norm[k] = float(captured["h"].float().norm(dim=-1).mean())
+        ratio = final_norm[8] / final_norm[1]
+        # 修复前为 6.87（线性膨胀）；修复后应 < 3.0
+        self.assertLess(ratio, 3.0, f"K=8/K=1 残差范数比值 {ratio:.2f} 过大，K 对比被污染")
+        # 范数随 K 仍应单调不减（缩放只抑制线性膨胀，不应逆转更新方向）
+        self.assertLessEqual(final_norm[1], final_norm[2])
+        self.assertLessEqual(final_norm[2], final_norm[4])
+        self.assertLessEqual(final_norm[4], final_norm[8])
+
+    def test_loop_embeddings_separable(self):
+        """相邻圈嵌入必须可区分（base=10000 时 cos(e0,e1)=0.973，模型几乎分不清第 1/2 圈）。"""
+        e = [sinusoidal_loop_embed(k, 384, torch.device("cpu"), torch.float32).flatten() for k in range(8)]
+        self.assertLess(float(torch.nn.functional.cosine_similarity(e[0], e[1], dim=0)), 0.96)
+        self.assertLess(float(torch.nn.functional.cosine_similarity(e[0], e[7], dim=0)), 0.6)
 
     def test_vectorized_margin_matches_e18_scalar_hinge(self):
         z4 = torch.tensor([[1.2, -0.3, 0.5, 1.2], [2.0, 0.0, 0.0, 0.0]], dtype=torch.float32)

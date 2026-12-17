@@ -43,6 +43,14 @@ MAX_INT_VAL = 24
 
 ACT_TO_IDX = {a: i for i, a in enumerate(ACTIONS)}
 
+# selftest 默认检查的目录（含三套评测集：它们才是 <=24x24 画布护栏最该守的对象）
+SELFTEST_DIRS = (
+    "data/pilot_v8", "data/ood_len2", "data/ood_len3",
+    "data/rot_r180", "data/rot_fliph",
+    "data/mix_M50_d4_g2d",
+    "data/e17_eval_orig", "data/e17_eval_rot180", "data/e17_eval_rotfliph",
+)
+
 
 def int_token(val: int) -> int:
     """将 0..24 坐标或尺寸映射为单整数符号 token。"""
@@ -296,12 +304,7 @@ def selftest(data_dirs: list[str] | None = None) -> None:
     assert canvas1[1][2] == GLYPH_TO_ID["."]  # 门解锁后重绘为空地
 
     # 2) 检查现存数据集的 24×24 上限与防泄露切分
-    dirs = data_dirs or [
-        "data/pilot_v8", "data/ood_len2", "data/ood_len3",
-        "data/rot_r180", "data/rot_fliph",
-        "data/mix_M50_d4_g2d",
-        "data/e17_eval_orig", "data/e17_eval_rot180", "data/e17_eval_rotfliph",
-    ]
+    dirs = data_dirs or list(SELFTEST_DIRS)
     checked_dirs = 0
     for d in dirs:
         fp = os.path.join(d, "samples.jsonl") if os.path.isdir(d) else d
@@ -331,10 +334,15 @@ def selftest(data_dirs: list[str] | None = None) -> None:
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--data", default="")
+    ap.add_argument("--data", default="",
+                    help="额外追加检查的目录（不替换默认列表；默认列表含三套 eval 集）")
     args = ap.parse_args(argv)
     if args.selftest:
-        dirs = [args.data] if args.data else None
+        dirs = None
+        if args.data:
+            # 追加而非替换：换训练目录扫数据剂量时，三套评测集的 <=24x24 检查仍需保留
+            default_dirs = list(SELFTEST_DIRS)
+            dirs = default_dirs + ([args.data] if args.data not in default_dirs else [])
         selftest(dirs)
 
 

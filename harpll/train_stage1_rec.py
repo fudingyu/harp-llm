@@ -575,9 +575,17 @@ def train_and_eval(args) -> int:
             f"orig_in={in_ok}/{in_tot} (>={args.l0_in_min}: {l0_in_ok})",
             flush=True,
         )
-        if not (l0_val_ok and l0_in_ok):
-            print("[s1:L0] FAIL -> 拦住后续 K=2/4/8 扫描，请先排查画布/架构/超参", flush=True)
+        # 只对 val_opt 硬退出：val>=0.90 证明"代码/画布/优化没坏"，此时 orig in 偏低只说明
+        # K=1 这一个臂的能力不足（正是需要 K=2/4/8 去对比的情形），不应砍掉后续扫描。
+        if not l0_val_ok:
+            print("[s1:L0] FAIL (val_opt 未达线) -> 拦住后续 K=2/4/8 扫描，请先排查画布/架构/超参", flush=True)
             return 42
+        if not l0_in_ok:
+            print(
+                f"[s1:L0] WARNING: orig in={in_ok}/{in_tot} 低于 {args.l0_in_min}，"
+                f"但 val_opt 已达线（代码与优化正常）=> 继续跑 K=2/4/8，仅记为 K=1 基线偏弱",
+                flush=True,
+            )
     return 0
 
 
