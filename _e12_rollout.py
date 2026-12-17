@@ -212,6 +212,8 @@ def main():
     ap.add_argument("--data-dir", default="",
                     help="覆盖数据目录(如 data/probe/true,E10 带表题面)")
     ap.add_argument("--out-dir", default="out_calib")
+    ap.add_argument("--full-ckpt", action="store_true",
+                    help="加载全参微调整模型权重(<cond>_full.pt, E23);默认加载 LoRA")
     ap.add_argument("--selftest", nargs=2, metavar=("PROBE", "DEEPDIR"))
     args = ap.parse_args()
 
@@ -220,7 +222,8 @@ def main():
         return
 
     import torch
-    from harpll.t1_value import T1Env, _a_ids, load_model, load_tok, model_action_probs, state_text
+    from harpll.t1_value import (T1Env, _a_ids, load_full_model, load_model, load_tok,
+                                 model_action_probs, state_text)
 
     head = None
     if args.head:
@@ -271,7 +274,11 @@ def main():
 
     tok = load_tok()
     aid = _a_ids(tok)
-    m = load_model(args.root, args.seed, args.cond, args.device)
+    if args.full_ckpt:
+        m = load_full_model(args.root, args.seed, args.cond, args.device)
+        print(f"[e12:{args.tag}] loaded FULL-FT weights from {args.root}", flush=True)
+    else:
+        m = load_model(args.root, args.seed, args.cond, args.device)
     m.eval()
     want = set(args.bands.split(","))
     os.makedirs(args.out_dir, exist_ok=True)
@@ -345,6 +352,7 @@ def main():
                "view": args.view, "data_dir": ddir,
                "tau": args.tau, "gap": args.gap, "beta": args.beta,
                "head_hidden": args.head_hidden, "lm_hidden": args.lm_hidden,
+               "full_ckpt": bool(args.full_ckpt),
                "override_gate": bool(args.override_gate),
                "free": free, "rows": rows, "n_override": n_ov, "stats": st}
         fp = os.path.join(args.out_dir, f"e12_{args.tag}_{name}.json")

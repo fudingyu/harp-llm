@@ -191,6 +191,38 @@ def load_model(root, seed, cond, device, r=None, alpha=None):
     return m.to(device)
 
 
+def load_full_model(root, seed, cond, device, suffix="_full.pt"):
+    """加载全参微调的整模型权重(E23)。与 load_model 分开: 那个只认 LoRA 文件。
+
+    缺文件或键对不上时直接报错,绝不回退到未训练的基座。
+    """
+    import torch
+    from transformers import AutoModelForCausalLM
+    from .o1_gate2 import HF_DIR
+
+    ckpt = os.path.join(root, f"seed{seed}", cond, f"{cond}{suffix}")
+    if not os.path.exists(ckpt):
+        raise FileNotFoundError(f"[load_full_model] 找不到全参权重: {ckpt}")
+    m = AutoModelForCausalLM.from_pretrained(HF_DIR, dtype=torch.bfloat16)
+    sd = torch.load(ckpt, map_location="cpu")
+    res = m.load_state_dict(sd, strict=False)
+    msd = dict(m.named_parameters())
+    named = set(msd) | {n for n, _ in m.named_buffers()}
+    # lm_head.weight 与词嵌入是同一个矩阵(绑定): 它出现在 state_dict 里,
+    # 但不会作为单独的参数出现在 named_parameters 里。只放行这一种别名。
+    tied = "lm_head.weight" if getattr(m, "lm_head", None) is not None else None
+    extra = [k for k in sd if k not in named and k != tied]
+    if res.unexpected_keys or extra:
+        raise RuntimeError(f"[load_full_model] 权重不匹配: unexpected={res.unexpected_keys[:4]} "
+                           f"extra={extra[:4]}")
+    if tied and tied not in sd:
+        raise RuntimeError("[load_full_model] 缺少绑定的 lm_head.weight")
+    bad = [k for k in res.missing_keys if k in msd]
+    if bad:
+        raise RuntimeError(f"[load_full_model] 模型里有、权重里没有: {bad[:4]}")
+    return m.eval().to(device)
+
+
 def load_tok():
     from transformers import AutoTokenizer
     from .o1_gate2 import HF_DIR
