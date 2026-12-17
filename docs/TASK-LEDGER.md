@@ -1653,3 +1653,9 @@
   - **关机未确认**：算家云 IAB 需重新登录（手机号/微信），无法自动点关机 → 待用户手动关机确认（按 feedback-vps-closeout 未确认关机该轮未完成）。
 - [completed] **E21 关机已确认（2026-12-17 00:xx）**：用户登录算家云后，在控制台（项目实例 → 24HZXrIa → 立即关机 → 确认框「确定」；真实鼠标点击确认框有效）→ 刷新页面显示 **已关机 / 已暂停计费**。
   ⇒ E21 轮收尾三件事（回传 JSON、备份 `/root/sj-fs/e21|e22`、关机确认）全部完成。
+
+- [pending] **Stage 1（`S1-REC`，分支 `exp/stage1-15m-rec`）~10.6M 纯全注意力双向递归快筛预注册与本地实现完成（2026-12-17）**
+  — 预注册 `docs/PREREG-STAGE1-15M-REC-2026-12-17.md`（v1.1，已合入 D4 防泄露分组与跨圈参数全等修正；与 0.8B `E*` 主线分开记账）。
+  - 独立实现：`harpll/stage1_grid.py`（24×24 `#` 填充画布、`has_switch=True` 清 `K/X`、`vocab=64`、`SEQ_LEN=609`、先滤 `family=='T1' and split_role=='train'` 再按 `base_id` + `param_hash` 联合 90/10 切分）、`harpll/stage1_rec_model.py`（10.65M，`Entry(2)+Core(2×K)+Exit(2)`，显式 `is_causal=False`，共享 `loop_gate=0.5` + 固定正弦 `e_k` 保证 `K∈{1,2,4,8}` 参数逐个相等）、`harpll/train_stage1_rec.py`（CE+Margin、L0 门禁、三朝向×三带批量锁步自由走步与按深度 `1-4/5-8/9+` 诱饵诊断）、`tests/test_stage1_rec.py`、`_run_stage1_rec.sh`、`_push_stage1_rec.sh`。
+  - 本地零 GPU 验证全部通过：`pytest -q` 全套（`test_invariants.py` + `test_e21_anchor.py` + `test_stage1_rec.py`）与三模块 `--selftest`。
+  - 待办：算家云开机后运行 `_push_stage1_rec.sh` 校验 → `nohup bash _run_stage1_rec.sh > s1_rec.log 2>&1 &`（先过 `K=1` L0 门禁再扫 `K=2,4,8`）→ 回传 JSON + 关机。
