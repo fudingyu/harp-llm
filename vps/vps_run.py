@@ -24,8 +24,10 @@ from winpty import PtyProcess
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLINK = os.path.join(HERE, "plink.exe")
 CRED_FILE = r"C:\MyData\Development\ZCode\4090D VPS.txt"
-SERVER_INDEX = "0"        # 菜单选 0
-SERVER_ANCHOR = r"0 [A-Za-z0-9]{8}-"   # 菜单项 "0 RfzSDv1R-..."（通用，换实例不用改）
+# 菜单序号可用临时环境变量 VPS_SERVER_INDEX 覆盖（默认 "0"，单实例在跑时行为不变）。
+# 多实例同时开机时菜单会有多行，必须显式指定序号，避免把命令/上传发到错误的实例。
+SERVER_INDEX = os.environ.get("VPS_SERVER_INDEX", "0")
+SERVER_ANCHOR = rf"{SERVER_INDEX} [A-Za-z0-9]{{8}}-"   # 菜单项 "0 RfzSDv1R-..."（通用，换实例不用改）
 
 # --- 解析凭据（密码只进内存，不落盘不回显）---
 fields = {}

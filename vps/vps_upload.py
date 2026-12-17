@@ -25,8 +25,9 @@ from winpty import PtyProcess
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLINK = os.path.join(HERE, "plink.exe")
 CRED_FILE = r"C:\MyData\Development\ZCode\4090D VPS.txt"
-SERVER_INDEX = "0"
-SERVER_ANCHOR = r"0 [A-Za-z0-9]{8}-"
+# 菜单序号可用临时环境变量 VPS_SERVER_INDEX 覆盖（默认 "0"）；多实例同时开机时必须显式指定。
+SERVER_INDEX = os.environ.get("VPS_SERVER_INDEX", "0")
+SERVER_ANCHOR = rf"{SERVER_INDEX} [A-Za-z0-9]{{8}}-"
 
 fields = {}
 with open(CRED_FILE, "r", encoding="utf-8") as f:
