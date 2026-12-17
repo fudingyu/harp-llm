@@ -1666,3 +1666,11 @@
   - **开跑前修订（v1.2，Neon 复核 5 条全部落地）**：① 残差范数随 K 线性膨胀（79.0 vs 11.5，比值 6.87）→ 每圈更新除以 sqrt(K)，降到 2.37–2.40，K=1 逐位不变，并加回归测试（已验证去掉修复即变红）；② 循环圈嵌入 base 10000→32（cos(e0,e1) 0.973→0.930）；③ L0 门禁只在 `val_opt<0.90` 时硬退出，`orig in` 偏低改为 WARNING 继续跑 K=2/4/8；④ 脚本改用 conda `python` + PYTHONPATH；⑤ `--selftest --data` 改为**追加**默认目录（原实现是替换，会让三套评测集跳过 24×24 护栏）。
   - 验证：`pytest tests/test_invariants.py tests/test_e21_anchor.py tests/test_stage1_rec.py` → **41 passed**；三个 selftest PASS；脚本 LF + pipefail。
   - 待办：开机 → `bash _push_stage1_rec.sh`（上传+远端自检）→ `--max-steps` 冒烟测速 → 全量 K=1/2/4/8 → 回传/备份/关机确认 → RESULTS-S1-REC。
+- [in_progress] **Stage 1（S1-REC）已在 RtbplY7q 上开跑（2026-12-17 21:14）** — 实例 `RtbplY7q`（容器 `9672b3b4dc80`，RTX 4090D，torch 2.8.0+cu128）；`_run_stage1_rec.sh` 后台运行，日志 `s1_rec.log`，顺序 K=1（带 L0 门禁）→ K=2/4/8 → 汇总表 `out_calib/s1rec_table.txt`。
+  - **多实例连接坑（重要）**：`24HZXrIa`（无显卡开机）与 `RtbplY7q` 同时开机时，SSH 菜单为 `0 = 24HZXrIa`、`1 = RtbplY7q`，而 `vps_run.py`/`vps_upload.py` 原本硬编码选 0 ⇒ 默认会连到无显卡那台。已加 `VPS_SERVER_INDEX` 环境变量覆盖（默认仍为 0；commit `488cd04`）。**本次所有 VPS 操作必须带 `VPS_SERVER_INDEX=1`。**
+  - **`/root/sj-fs` 不是跨实例共享盘**：RtbplY7q 上只有截至 12-14 的目录（无 e20/e21/e22），挂载的是另一个 ceph 卷（仅克隆实例时才随克隆复制）⇒ 不能经网盘中转。
+  - 数据迁移（24HZXrIa → 本地 → RtbplY7q，经 vps_download/vps_upload 的 gzip+md5）：`mix_M50_d4_g2d` + `e17_eval_{orig,rot180,rotfliph}`，包 md5 `7d11191b0bf0b84a94124e9dcfa8f582`；逐文件 md5 与源端一致（`04b9bb11…` / `39bdf313…` / `858190a2…` / `916e7365…`），行数 5159 / 150 / 150 / 150。
+  - 远端自检：编译 OK、三个 selftest PASS（真实 D4 训练集 3000 条 → 2700/300、3000 个独立簇）；**RtbplY7q 未装 pytest**，单测未在远端跑（本地 41 passed 已覆盖）。
+  - **耗时实测（冒烟，30 步含一次验证）**：K=1 5.7s、K=8 18.4s ⇒ 每 epoch 约 958 个优化步，20 epoch 估计 K=1 ≈1.0h、K=8 ≈3.2h，**全链约 8 小时**（K=2/4 为线性内插）。原"每轮 1–3 分钟"的估计不成立。
+  - 启动后现象：前约 2 分钟 CPU 101% / GPU 0% = 纯 Python 构建数据集（61328 步），随后 GPU 98% / 5.9GB 正常训练，非卡死。
+  - 关机待办：`RtbplY7q`（跑完后关）；`24HZXrIa`（无显卡开机，数据已拷完，**现在即可关机**，它不计 GPU 费但仍计费）。
